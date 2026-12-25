@@ -84,7 +84,7 @@ component SummaryBlock inherits Card {
 }
 
 component WebSiteLine {
-    in property <WebSiteRow> row;
+    in property <WebSiteRow> site;
     in property <float> grow;
 
     height: 44px;
@@ -93,24 +93,24 @@ component WebSiteLine {
         cross-axis-alignment: center;
         Label {
             width: Layout.compact ? 132px : 208px;
-            text: root.row.domain;
+            text: root.site.domain;
             style: Theme.body-strong;
             overflow: elide;
         }
         ProgressBar {
-            value: root.row.share;
+            value: root.site.share;
             grow: root.grow;
             thickness: 8px;
         }
         Label {
             width: 92px;
-            text: root.row.duration;
+            text: root.site.duration;
             style: Theme.body;
             horizontal-alignment: right;
         }
         Label {
             width: 46px;
-            text: root.row.pages + " 页";
+            text: root.site.pages + " 页";
             style: Theme.caption;
             color: Theme.text-2;
             horizontal-alignment: right;
@@ -134,8 +134,8 @@ component WebSitesCard inherits Card {
         min-height: 96px;
         horizontal-alignment: center;
     }
-    for site in WebData.sites: WebSiteLine {
-        row: site;
+    for s in WebData.sites: WebSiteLine {
+        site: s;
         grow: root.grow;
     }
     if WebData.sites-note != "": Label {
@@ -216,7 +216,7 @@ component WebTrendCard inherits Card {
 }
 
 component WebPageLine {
-    in property <WebPageRow> row;
+    in property <WebPageRow> page;
 
     height: 46px;
     HorizontalLayout {
@@ -227,12 +227,12 @@ component WebPageLine {
             spacing: 0;
             alignment: center;
             Label {
-                text: root.row.title == "" ? root.row.url-line : root.row.title;
+                text: root.page.title == "" ? root.page.url-line : root.page.title;
                 style: Theme.body-strong;
                 overflow: elide;
             }
             Label {
-                text: root.row.url-line;
+                text: root.page.url-line;
                 style: Theme.caption;
                 color: Theme.text-3;
                 overflow: elide;
@@ -240,13 +240,13 @@ component WebPageLine {
         }
         Label {
             width: 92px;
-            text: root.row.duration;
+            text: root.page.duration;
             style: Theme.body;
             horizontal-alignment: right;
         }
         Label {
             width: 104px;
-            text: root.row.last-seen;
+            text: root.page.last-seen;
             style: Theme.caption;
             color: Theme.text-2;
             horizontal-alignment: right;
@@ -266,8 +266,8 @@ component WebPagesCard inherits Card {
         min-height: 72px;
         horizontal-alignment: center;
     }
-    for page in WebData.pages: WebPageLine {
-        row: page;
+    for p in WebData.pages: WebPageLine {
+        page: p;
     }
 }
 
