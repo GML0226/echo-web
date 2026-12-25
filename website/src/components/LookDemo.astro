@@ -1,0 +1,319 @@
+---
+// 「设置 → 外观」的复刻：强调色色板 + 主题缩略图（浅色 / 深色 / 跟随系统），点击后整个网站立即生效；
+// 右边一组小组件实时展示强调色落在哪些地方（主按钮、开关、分段控件、进度条、热力）。
+import Icon from "./Icon.astro";
+import Swatches from "./Swatches.astro";
+import { dicts, type Lang } from "../i18n";
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const t = dicts[lang];
+const themes = [
+  { id: "light", label: t.theme.light },
+  { id: "dark", label: t.theme.dark },
+  { id: "system", label: t.theme.system },
+];
+const sample = lang === "zh" ? { btn: "开始今天", seg: ["日", "周", "月"], row: "久坐提醒" } : { btn: "Start the day", seg: ["Day", "Week", "Month"], row: "Stretch break" };
+---
+
+<div class="demo card reveal">
+  <div class="controls">
+    <p class="label">{t.accent.label}</p>
+    <Swatches lang={lang} size="lg" />
+
+    <p class="label">{t.features.look.themeTitle}</p>
+    <div class="themes" role="group" aria-label={t.features.look.themeTitle}>
+      {
+        themes.map((th) => (
+          <button class="theme" data-set-theme={th.id} aria-pressed="false">
+            <span class={`thumb thumb-${th.id}`} aria-hidden="true">
+              <span class="pv pv-light">
+                <i class="side" />
+                <i class="l1" />
+                <i class="l2" />
+                <i class="bars">
+                  <b style="--h:50%" />
+                  <b style="--h:80%" />
+                  <b style="--h:60%" />
+                  <b class="hi" style="--h:95%" />
+                </i>
+              </span>
+              <span class="pv pv-dark">
+                <i class="side" />
+                <i class="l1" />
+                <i class="l2" />
+                <i class="bars">
+                  <b style="--h:50%" />
+                  <b style="--h:80%" />
+                  <b style="--h:60%" />
+                  <b class="hi" style="--h:95%" />
+                </i>
+              </span>
+            </span>
+            <span class="theme-name">
+              <span class="radio" />
+              {th.label}
+            </span>
+          </button>
+        ))
+      }
+    </div>
+  </div>
+
+  <div class="sampler" aria-hidden="true">
+    <span class="btn btn-primary">{sample.btn}</span>
+    <div class="s-row">
+      <span class="s-icon"><Icon name="coffee" size={18} /></span>
+      <span class="s-name">{sample.row}</span>
+      <span class="switch" aria-checked="true" />
+    </div>
+    <div class="seg s-seg">
+      <span class="seg-thumb" style="width: 33.3%; transform: translateX(calc(100% + 0px))" />
+      {sample.seg.map((s, i) => <button tabindex="-1" aria-pressed={i === 1 ? "true" : "false"}>{s}</button>)}
+    </div>
+    <div class="s-progress"><span /></div>
+    <div class="s-heat"><i class="hv0" /><i class="hv1" /><i class="hv2" /><i class="hv3" /><i class="hv4" /><i class="hv3" /><i class="hv2" /></div>
+  </div>
+</div>
+
+<style>
+  .demo {
+    display: grid;
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+    margin-top: 36px;
+    overflow: hidden;
+  }
+  .controls {
+    padding: 24px 28px 28px;
+  }
+  .label {
+    margin: 20px 0 10px;
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .label:first-child {
+    margin-top: 0;
+  }
+  .themes {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+  }
+  .theme {
+    display: grid;
+    gap: 10px;
+    justify-items: center;
+    text-align: center;
+  }
+  .thumb {
+    position: relative;
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 10;
+    border-radius: var(--r-md);
+    border: 1px solid var(--border-strong);
+    overflow: hidden;
+    transition: box-shadow var(--dur-state) var(--ease);
+  }
+  .theme[aria-pressed="true"] .thumb {
+    box-shadow:
+      0 0 0 2px var(--surface),
+      0 0 0 4px var(--accent);
+  }
+  .pv {
+    position: absolute;
+    inset: 0;
+    background: var(--bg-pv);
+  }
+  .pv-light {
+    --bg-pv: var(--pv-light-bg);
+    --side: var(--pv-light-side);
+    --line: var(--pv-light-line);
+    --bar: var(--pv-light-bar);
+  }
+  .pv-dark {
+    --bg-pv: var(--pv-dark-bg);
+    --side: var(--pv-dark-side);
+    --line: var(--pv-dark-line);
+    --bar: var(--pv-dark-bar);
+  }
+  /* 「跟随系统」：左半浅色，右半深色 */
+  .thumb-light .pv-dark,
+  .thumb-dark .pv-light {
+    display: none;
+  }
+  .thumb-system .pv-dark {
+    clip-path: inset(0 0 0 50%);
+  }
+  .pv i {
+    position: absolute;
+    display: block;
+  }
+  .side {
+    inset: 0 auto 0 0;
+    width: 16%;
+    background: var(--side);
+    border-right: 1px solid var(--line);
+  }
+  .l1 {
+    left: 24%;
+    top: 16%;
+    width: 30%;
+    height: 7%;
+    border-radius: 2px;
+    background: var(--bar);
+  }
+  .l2 {
+    left: 24%;
+    top: 30%;
+    width: 50%;
+    height: 5%;
+    border-radius: 2px;
+    background: var(--line);
+  }
+  .bars {
+    left: 24%;
+    right: 10%;
+    bottom: 14%;
+    height: 40%;
+    display: flex !important;
+    align-items: flex-end;
+    gap: 8%;
+  }
+  .bars b {
+    flex: 1;
+    height: var(--h);
+    border-radius: 2px 2px 0 0;
+    background: var(--bar);
+  }
+  .bars b.hi {
+    background: var(--accent);
+  }
+  .theme-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-2);
+  }
+  .theme[aria-pressed="true"] .theme-name {
+    color: var(--text);
+  }
+  .radio {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 1px solid var(--border-strong);
+    transition:
+      border var(--dur-fast) var(--ease),
+      background-color var(--dur-fast) var(--ease);
+  }
+  .theme[aria-pressed="true"] .radio {
+    border: 4px solid var(--accent);
+  }
+
+  .sampler {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+    gap: 18px;
+    padding: 28px;
+    background: var(--bg-sidebar);
+    border-left: 1px solid var(--border);
+  }
+  .sampler .btn {
+    justify-self: start;
+    pointer-events: none;
+  }
+  .s-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: var(--r-md);
+    background: var(--surface);
+    border: 1px solid var(--border);
+  }
+  .s-icon {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: var(--r-md);
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+  }
+  .s-name {
+    flex: 1;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .s-seg {
+    justify-self: start;
+    pointer-events: none;
+  }
+  .s-progress {
+    height: 6px;
+    border-radius: var(--r-full);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+  .s-progress span {
+    display: block;
+    width: 64%;
+    height: 100%;
+    background: var(--accent);
+    border-radius: inherit;
+  }
+  .s-heat {
+    display: flex;
+    gap: 6px;
+  }
+  .s-heat i {
+    flex: 1;
+    aspect-ratio: 1;
+    border-radius: var(--r-sm);
+  }
+  .hv0 {
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+  }
+  .hv1 {
+    background: var(--heat-1);
+  }
+  .hv2 {
+    background: var(--heat-2);
+  }
+  .hv3 {
+    background: var(--heat-3);
+  }
+  .hv4 {
+    background: var(--heat-4);
+  }
+  .sampler * {
+    transition:
+      background-color var(--dur-state) var(--ease),
+      color var(--dur-state) var(--ease),
+      box-shadow var(--dur-state) var(--ease),
+      border-color var(--dur-state) var(--ease);
+  }
+
+  @media (max-width: 860px) {
+    .demo {
+      grid-template-columns: 1fr;
+    }
+    .sampler {
+      border-left: 0;
+      border-top: 1px solid var(--border);
+    }
+  }
+  @media (max-width: 640px) {
+    .controls {
+      padding: 20px 16px;
+    }
+  }
+</style>

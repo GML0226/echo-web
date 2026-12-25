@@ -1,0 +1,333 @@
+---
+// 通知管理页的复刻（crates/echo-ui/ui/pages/notifications*.slint）：左栏按「仪式 / 提醒」分组的开关列表，
+// 右栏是「波波会这样说」的预览卡，随选中的项变化（波波插画、标题、正文、按钮）。
+import Icon from "./Icon.astro";
+import Bobo from "./Bobo.astro";
+import { dicts, type Lang } from "../i18n";
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const t = dicts[lang];
+const r = t.features.rituals;
+const icons: Record<string, string> = { morning: "sunrise", done: "flag", sit: "coffee", eye: "eye", night: "bed" };
+const offByDefault = new Set(["eye"]); // 护眼默认关闭（PRODUCT.md §2.4）
+const groups = [
+  { id: "ritual", label: r.groupRitual },
+  { id: "remind", label: r.groupRemind },
+];
+---
+
+<div class="demo card reveal" data-ritual>
+  <div class="list">
+    {
+      groups.map((g) => (
+        <div class="group">
+          <p class="group-label">{g.label}</p>
+          {r.items
+            .filter((it) => it.group === g.id)
+            .map((it) => (
+              <div
+                class="row"
+                role="button"
+                tabindex="0"
+                data-item={it.id}
+                aria-pressed={it.id === "morning" ? "true" : "false"}
+              >
+                <span class="row-icon">
+                  <Icon name={icons[it.id]!} size={18} />
+                </span>
+                <span class="row-text">
+                  <span class="row-name">{it.name}</span>
+                  <span class="row-desc">{it.desc}</span>
+                </span>
+                <button
+                  class="switch"
+                  role="switch"
+                  aria-checked={offByDefault.has(it.id) ? "false" : "true"}
+                  aria-label={it.name}
+                  data-switch={it.id}
+                />
+              </div>
+            ))}
+        </div>
+      ))
+    }
+  </div>
+
+  <div class="preview">
+    <p class="preview-label">{r.preview}</p>
+    <div class="stack">
+      {
+        r.items.map((it) => (
+          <div class="pcard" data-preview={it.id} aria-hidden={it.id === "morning" ? "false" : "true"}>
+            <div class="pcard-art">
+              <Bobo pose={it.img} size={150} hop={false} />
+            </div>
+            <div class="pcard-body">
+              <p class="pcard-app">
+                <span class="dot" />
+                Echo
+              </p>
+              <p class="pcard-title">{it.title}</p>
+              <p class="pcard-text">{it.text}</p>
+              <div class="pcard-actions">
+                <span class="btn btn-sm">{r.later}</span>
+                <span class="btn btn-primary btn-sm">{it.action}</span>
+              </div>
+            </div>
+          </div>
+        ))
+      }
+    </div>
+    <p class="dnd">
+      <Icon name="bell-off" size={16} />
+      {r.dnd}
+    </p>
+  </div>
+</div>
+
+<script>
+  document.querySelectorAll<HTMLElement>("[data-ritual]").forEach((demo) => {
+    const rows = [...demo.querySelectorAll<HTMLElement>("[data-item]")];
+    const cards = [...demo.querySelectorAll<HTMLElement>("[data-preview]")];
+    const select = (id: string) => {
+      rows.forEach((r) => r.setAttribute("aria-pressed", String(r.dataset.item === id)));
+      cards.forEach((c) => c.setAttribute("aria-hidden", String(c.dataset.preview !== id)));
+    };
+    const sync = () => {
+      demo.querySelectorAll<HTMLElement>("[data-switch]").forEach((s) => {
+        const card = demo.querySelector<HTMLElement>(`[data-preview="${s.dataset.switch}"]`);
+        card?.classList.toggle("is-off", s.getAttribute("aria-checked") !== "true");
+      });
+    };
+    rows.forEach((r) => {
+      r.addEventListener("click", () => select(r.dataset.item!));
+      r.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          select(r.dataset.item!);
+        }
+      });
+    });
+    demo.querySelectorAll<HTMLElement>("[data-switch]").forEach((s) =>
+      s.addEventListener("click", (e) => {
+        e.stopPropagation();
+        s.setAttribute("aria-checked", String(s.getAttribute("aria-checked") !== "true"));
+        select(s.dataset.switch!);
+        sync();
+      }),
+    );
+    sync();
+  });
+</script>
+
+<style>
+  .demo {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    margin-top: 36px;
+    overflow: hidden;
+  }
+  .list {
+    padding: 20px 12px 20px;
+    border-right: 1px solid var(--border);
+  }
+  .group + .group {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+  }
+  .group-label {
+    padding: 4px 12px 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-3);
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: var(--r-md);
+    cursor: pointer;
+    transition: background-color var(--dur-micro) var(--ease);
+  }
+  .row:hover {
+    background: var(--surface-hover);
+  }
+  .row[aria-pressed="true"] {
+    background: var(--surface-2);
+  }
+  .row-icon {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 34px;
+    height: 34px;
+    border-radius: var(--r-md);
+    background: var(--surface-2);
+    color: var(--text-2);
+    transition:
+      background-color var(--dur-state) var(--ease),
+      color var(--dur-state) var(--ease);
+  }
+  .row[aria-pressed="true"] .row-icon {
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+  }
+  .row-text {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+  }
+  .row-name {
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .row-desc {
+    font-size: 13px;
+    color: var(--text-2);
+  }
+
+  .preview {
+    display: flex;
+    flex-direction: column;
+    padding: 24px 28px;
+    background: var(--bg-sidebar);
+  }
+  .preview-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-3);
+  }
+  .stack {
+    position: relative;
+    display: grid;
+    margin: 16px auto 0;
+    width: 100%;
+    max-width: 320px;
+  }
+  /* 仪式卡片：圆角 20，浮层阴影；上半是浅杏色底上的波波 */
+  .pcard {
+    grid-area: 1 / 1;
+    border-radius: var(--r-xl);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-pop);
+    overflow: hidden;
+    transition:
+      opacity var(--dur-page) var(--ease),
+      transform var(--dur-page) var(--ease);
+  }
+  .pcard[aria-hidden="true"] {
+    opacity: 0;
+    transform: translateY(var(--shift));
+    pointer-events: none;
+  }
+  .pcard.is-off {
+    filter: grayscale(1);
+    opacity: 0.45;
+  }
+  .pcard[aria-hidden="true"].is-off {
+    opacity: 0;
+  }
+  .pcard-art {
+    display: grid;
+    place-items: center;
+    height: 168px;
+    background: var(--bobo-soft);
+  }
+  .pcard-art :global(.bobo) {
+    width: 150px;
+  }
+  .pcard[aria-hidden="false"] .pcard-art :global(.bobo) {
+    animation: bobo-in 560ms 80ms var(--ease) both;
+  }
+  @keyframes bobo-in {
+    0% {
+      transform: translateY(14px) scale(0.92);
+    }
+    45% {
+      transform: translateY(-6px) scale(0.96, 1.06);
+    }
+    75% {
+      transform: scale(1.04, 0.96);
+    }
+    100% {
+      transform: none;
+    }
+  }
+  .pcard-body {
+    padding: 18px 20px 20px;
+  }
+  .pcard-app {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text-3);
+    font-weight: 600;
+  }
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--bobo);
+  }
+  .pcard-title {
+    margin-top: 8px;
+    font-size: 18px;
+    font-weight: 700;
+  }
+  .pcard-text {
+    margin-top: 6px;
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--text-2);
+    min-height: 3.2em;
+  }
+  .pcard-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 18px;
+  }
+  .pcard-actions .btn {
+    pointer-events: none;
+    height: 34px;
+    font-size: 13px;
+  }
+  .dnd {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    margin-top: 20px;
+    font-size: 13px;
+    line-height: 1.6;
+    color: var(--text-2);
+  }
+  .dnd :global(.icon) {
+    flex: none;
+    margin-top: 2px;
+  }
+
+  @media (max-width: 760px) {
+    .demo {
+      grid-template-columns: 1fr;
+    }
+    .list {
+      border-right: 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .preview {
+      padding: 20px 16px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .pcard[aria-hidden="false"] .pcard-art :global(.bobo) {
+      animation: none;
+    }
+  }
+</style>

@@ -1,0 +1,256 @@
+// 报告卡片的小部件：数字主角、统计行、应用行、柱状图、时间轨道、大键帽。
+//
+// 卡片同时用于界面和离屏出图（软件渲染器：没有阴影和圆角裁剪），所以这里只用底色 + 1px 描边区分层次。
+
+import { Theme } from "../theme.slint";
+import { Label, Divider } from "basics.slint";
+import { TabularNumber } from "number.slint";
+import { ReportCardData, ReportRow, ReportBar } from "report-types.slint";
+
+/// 主角：文字主角（`hero-text`）或数字主角（n1 u1 [n2 u2]），单位用 heading 字号、text-2 色，底部对齐。
+export component ReportHero {
+    in property <ReportCardData> card;
+    in property <bool> animated;
+
+    VerticalLayout {
+        if root.card.hero-text != "": Label {
+            text: root.card.hero-text;
+            style: Theme.display;
+            overflow: elide;
+        }
+        if root.card.hero-text == "": HorizontalLayout {
+            alignment: start;
+            spacing: 6px;
+            TabularNumber {
+                value: root.card.n1;
+                decimals: root.card.n1-decimals;
+                animated: root.animated;
+            }
+            if root.card.u1 != "": VerticalLayout {
+                alignment: end;
+                padding-bottom: Theme.space-8;
+                Label { text: root.card.u1; style: Theme.heading; color: Theme.text-2; }
+            }
+            if root.card.show-n2: Rectangle { width: 2px; }
+            if root.card.show-n2: TabularNumber {
+                value: root.card.n2;
+                animated: root.animated;
+            }
+            if root.card.show-n2: VerticalLayout {
+                alignment: end;
+                padding-bottom: Theme.space-8;
+                Label { text: root.card.u2; style: Theme.heading; color: Theme.text-2; }
+            }
+        }
+    }
+}
+
+/// 统计行：左边标签（+ 次行说明），右边数值；行之间 1px 分割线。
+export component ReportStatRows {
+    in property <[ReportRow]> rows;
+
+    VerticalLayout {
+        spacing: 0;
+        for row[i] in root.rows: VerticalLayout {
+            if i > 0: Divider { }
+            HorizontalLayout {
+                padding-top: Theme.space-12;
+                padding-bottom: Theme.space-12;
+                spacing: Theme.space-12;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    Label { text: row.label; style: Theme.body; color: Theme.text-2; overflow: elide; }
+                    if row.sub != "": Label {
+                        text: row.sub;
+                        style: Theme.caption;
+                        color: Theme.text-3;
+                        overflow: elide;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Label {
+                        text: row.value;
+                        style: Theme.body-strong;
+                        horizontal-alignment: right;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 应用色块：数据色底 + 白色首字母（与主页的图标占位一致）。
+export component ReportAppBadge inherits Rectangle {
+    in property <int> color-id;
+    in property <string> initial;
+    width: 32px;
+    height: 32px;
+    border-radius: Theme.radius-md;
+    background: Theme.data-color(root.color-id);
+    Label {
+        text: root.initial;
+        style: Theme.body-strong;
+        color: Theme.white;
+        horizontal-alignment: center;
+    }
+}
+
+/// 应用行：色块、名字、时长、占比横条。
+export component ReportAppRows {
+    in property <[ReportRow]> rows;
+    in property <float> grow: 1;
+
+    VerticalLayout {
+        spacing: Theme.space-24;
+        for row in root.rows: HorizontalLayout {
+            spacing: Theme.space-12;
+            VerticalLayout {
+                alignment: center;
+                ReportAppBadge { color-id: row.color-id; initial: row.initial; }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: Theme.space-8;
+                    Label { text: row.label; style: Theme.body-strong; overflow: elide; horizontal-stretch: 1; }
+                    Label { text: row.value; style: Theme.caption; color: Theme.text-2; }
+                }
+                track := Rectangle {
+                    height: 6px;
+                    border-radius: Theme.radius-full;
+                    background: Theme.surface-2;
+                    Rectangle {
+                        x: 0;
+                        width: max(self.height, track.width * max(0, min(1, row.share)) * root.grow);
+                        height: parent.height;
+                        border-radius: Theme.radius-full;
+                        background: Theme.data-color(row.color-id);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 柱状图（单系列）：普通柱子 accent-soft，最高的那根 accent；柱顶圆角 4，柱宽 : 间距约 3 : 2。
+export component ReportBars {
+    in property <[ReportBar]> bars;
+    in property <float> grow: 1;
+    /// 柱子区域高度（不含底部标签）
+    in property <length> chart-height: 140px;
+
+    property <int> count: max(1, root.bars.length);
+    property <length> slot: root.width / root.count;
+    property <length> bar-w: max(2px, root.slot * 0.6);
+
+    height: root.chart-height + Theme.space-8 + Theme.caption.line-height;
+
+    // 基线
+    Rectangle {
+        x: 0;
+        y: root.chart-height;
+        width: root.width;
+        height: 1px;
+        background: Theme.border;
+    }
+
+    for bar[i] in root.bars: Rectangle {
+        property <length> h: bar.value > 0 ? max(2px, root.chart-height * min(1, bar.value) * root.grow) : 0px;
+        x: i * root.slot + (root.slot - root.bar-w) / 2;
+        y: root.chart-height - self.h;
+        width: root.bar-w;
+        height: self.h;
+        background: bar.highlight ? Theme.accent : Theme.accent-soft;
+        border-top-left-radius: min(Theme.radius-xs, root.bar-w / 2);
+        border-top-right-radius: min(Theme.radius-xs, root.bar-w / 2);
+    }
+
+    for bar[i] in root.bars: Label {
+        x: i * root.slot + root.slot / 2 - 24px;
+        y: root.chart-height + Theme.space-8;
+        width: 48px;
+        text: bar.label;
+        style: Theme.caption;
+        color: bar.highlight ? Theme.accent-strong : Theme.text-3;
+        horizontal-alignment: center;
+        visible: bar.label != "";
+    }
+}
+
+/// 一天的轨道（一天起点 → 次日起点）上标出一个时刻。
+export component ReportTrack {
+    in property <float> marker;
+    in property <[string]> ticks;
+
+    property <length> dot: 14px;
+
+    height: root.dot + Theme.space-8 + Theme.caption.line-height;
+
+    track := Rectangle {
+        x: 0;
+        y: (root.dot - 8px) / 2;
+        width: root.width;
+        height: 8px;
+        border-radius: Theme.radius-full;
+        background: Theme.surface-2;
+    }
+    // 已走过的部分
+    Rectangle {
+        x: 0;
+        y: track.y;
+        width: max(8px, root.width * max(0, min(1, root.marker)));
+        height: 8px;
+        border-radius: Theme.radius-full;
+        background: Theme.accent-soft;
+        visible: root.marker >= 0;
+    }
+    Rectangle {
+        x: max(0px, min(root.width - root.dot, root.width * root.marker - root.dot / 2));
+        y: 0;
+        width: root.dot;
+        height: root.dot;
+        border-radius: root.dot / 2;
+        background: Theme.accent;
+        border-width: 2px;
+        border-color: Theme.surface;
+        visible: root.marker >= 0;
+    }
+
+    for t[i] in root.ticks: Label {
+        x: root.ticks.length <= 1 ? 0 : (root.width - 64px) * i / (root.ticks.length - 1);
+        y: root.dot + Theme.space-8;
+        width: 64px;
+        text: t;
+        style: Theme.caption;
+        color: Theme.text-3;
+        horizontal-alignment: i == 0 ? left : i == root.ticks.length - 1 ? right : center;
+    }
+}
+
+/// 大键帽：surface-2 底 + 1px border-strong，圆角 6。
+export component ReportKey {
+    in property <string> text;
+
+    height: 40px;
+    min-width: 40px;
+    horizontal-stretch: 0;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+
+    Rectangle {
+        background: Theme.surface-2;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        border-radius: Theme.radius-sm;
+    }
+    HorizontalLayout {
+        padding-left: Theme.space-12;
+        padding-right: Theme.space-12;
+        alignment: center;
+        Label { text: root.text; style: Theme.heading; horizontal-alignment: center; }
+    }
+}

@@ -1,0 +1,31 @@
+---
+// 波波插画。颜色固定为杏橘，不随强调色变化（DESIGN.md §9）。
+// hop：进入视口时做一次挤压-拉伸弹跳入场（只有波波可以弹跳）。
+import { Image } from "astro:assets";
+import { bobo } from "../lib/images";
+
+interface Props {
+  pose: string;
+  /** 显示宽度（CSS px），用来生成 1x / 2x */
+  size: number;
+  class?: string;
+  alt?: string;
+  hop?: boolean;
+  eager?: boolean;
+}
+const { pose, size, class: cls = "", alt = "", hop = true, eager = false } = Astro.props;
+---
+
+<Image
+  src={bobo(pose)}
+  alt={alt}
+  width={size}
+  widths={[size, size * 2]}
+  sizes={`${size}px`}
+  format="webp"
+  quality={88}
+  loading={eager ? "eager" : "lazy"}
+  decoding="async"
+  class:list={["bobo", cls, { "bobo-hop": hop }]}
+  draggable="false"
+/>

@@ -1,0 +1,356 @@
+---
+import Icon from "./Icon.astro";
+import Bobo from "./Bobo.astro";
+import { dicts, type Lang } from "../i18n";
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const t = dicts[lang];
+const p = t.privacy;
+const base = 12480;
+const row = lang === "zh" ? { time: "15:04", app: "微信", label: "按键" } : { time: "3:04 PM", app: "WeChat", label: "keys" };
+---
+
+<section class="section privacy" id="privacy" aria-labelledby="privacy-title">
+  <div class="wrap">
+    <div class="head">
+      <div>
+        <p class="eyebrow reveal"><span class="eyebrow-icon"><Icon name="lock" /></span>{p.eyebrow}</p>
+        <h2 id="privacy-title" class="h2 reveal">{p.title}</h2>
+        <p class="lead reveal">{p.body}</p>
+      </div>
+      <Bobo pose="lock" size={240} class="lock-bobo" />
+    </div>
+
+    <!-- 打出来的字只经过，不停留：留下的只有一个数字 -->
+    <div class="flow reveal" data-flow data-sample={p.sample} data-base={base}>
+      <div class="pane typed">
+        <p class="pane-label"><Icon name="keyboard" size={16} />{p.typed}</p>
+        <p class="typed-text" aria-hidden="true"><span data-typed></span><span class="caret"></span></p>
+        <p class="sr-only">{p.sample}</p>
+      </div>
+
+      <div class="pipe" aria-hidden="true">
+        <span class="pipe-line"></span>
+        <span class="pipe-mark">
+          <svg viewBox="0 0 24 24" width="18" height="18"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+        </span>
+        <span class="pipe-line"></span>
+      </div>
+
+      <div class="pane stored">
+        <p class="pane-label"><Icon name="save" size={16} />{p.stored}</p>
+        <p class="stored-num">
+          <span class="num" data-stored>{base.toLocaleString(t.htmlLang)}</span>
+          <small>{p.storedUnit}</small>
+        </p>
+        <p class="stored-row num">
+          <span>{row.time}</span><span class="sep"></span><span>{row.app}</span><span class="sep"></span><span>
+            {row.label} <b data-minute>+0</b></span
+          >
+        </p>
+      </div>
+    </div>
+
+    <ul class="promises">
+      {
+        p.promises.map((it, i) => (
+          <li class="reveal" style={`--delay:${(i % 2) * 60}ms`}>
+            <span class="p-icon">
+              <Icon name={it.icon} size={18} />
+            </span>
+            <span>
+              <b>{it.title}</b>
+              <span>{it.text}</span>
+            </span>
+          </li>
+        ))
+      }
+    </ul>
+  </div>
+</section>
+
+<script>
+  document.querySelectorAll<HTMLElement>("[data-flow]").forEach((flow) => {
+    const typed = flow.querySelector<HTMLElement>("[data-typed]")!;
+    const stored = flow.querySelector<HTMLElement>("[data-stored]")!;
+    const minute = flow.querySelector<HTMLElement>("[data-minute]")!;
+    const chars = [...(flow.dataset.sample ?? "")];
+    const locale = document.documentElement.lang;
+    let count = Number(flow.dataset.base ?? 0);
+    let perMinute = 0;
+    let i = 0;
+    let timer = 0;
+    const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    const step = () => {
+      if (i < chars.length) {
+        const span = document.createElement("span");
+        span.className = "ch";
+        span.textContent = chars[i]!;
+        typed.appendChild(span);
+        i += 1;
+        // 拼音输入：一个汉字约 2.5 次按键；英文一个字母一次
+        const keys = /[一-鿿]/.test(chars[i - 1]!) ? 2 + (i % 2) : 1;
+        count += keys;
+        perMinute += keys;
+        stored.textContent = count.toLocaleString(locale);
+        minute.textContent = `+${perMinute}`;
+        stored.parentElement!.classList.remove("bump");
+        void stored.offsetWidth;
+        stored.parentElement!.classList.add("bump");
+        timer = window.setTimeout(step, 90 + Math.random() * 120);
+      } else {
+        // 一句话打完：字消散，数字留下
+        typed.classList.add("dissolve");
+        timer = window.setTimeout(() => {
+          typed.textContent = "";
+          typed.classList.remove("dissolve");
+          i = 0;
+          timer = window.setTimeout(step, 600);
+        }, 1400);
+      }
+    };
+
+    if (reduce) {
+      typed.textContent = flow.dataset.sample ?? "";
+      return;
+    }
+    new IntersectionObserver(([e]) => {
+      if (e!.isIntersecting && !timer) step();
+      else if (!e!.isIntersecting && timer) {
+        clearTimeout(timer);
+        timer = 0;
+      }
+    }).observe(flow);
+  });
+</script>
+
+<style>
+  .privacy {
+    padding-top: 40px;
+  }
+  .head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 32px;
+  }
+  .head :global(.lock-bobo) {
+    width: 240px;
+    margin-bottom: -24px;
+  }
+
+  .flow {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) 72px minmax(0, 1fr);
+    align-items: stretch;
+    margin-top: 48px;
+  }
+  .pane {
+    padding: 22px 24px 24px;
+    border-radius: var(--r-lg);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    box-shadow: var(--shadow-card);
+    min-width: 0;
+  }
+  .typed {
+    background: var(--surface-2);
+  }
+  .pane-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-2);
+  }
+  .typed-text {
+    margin-top: 18px;
+    min-height: 2.6em;
+    font-size: clamp(20px, 2.2vw, 26px);
+    line-height: 1.3;
+    font-weight: 600;
+    color: var(--text);
+    word-break: break-all;
+  }
+  .typed-text :global(.ch) {
+    display: inline-block;
+    white-space: pre;
+    animation: ch-in 140ms var(--ease);
+  }
+  @keyframes ch-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+  }
+  [data-typed]:global(.dissolve) :global(.ch) {
+    animation: ch-out 900ms var(--ease) forwards;
+  }
+  @keyframes ch-out {
+    to {
+      opacity: 0;
+      filter: blur(4px);
+      transform: translateY(-6px);
+    }
+  }
+  .caret {
+    display: inline-block;
+    width: 2px;
+    height: 1em;
+    margin-left: 2px;
+    vertical-align: -0.12em;
+    background: var(--accent);
+    animation: caret 1s steps(1) infinite;
+  }
+  @keyframes caret {
+    50% {
+      opacity: 0;
+    }
+  }
+
+  .pipe {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-3);
+  }
+  .pipe-line {
+    flex: 1;
+    border-top: 1px dashed var(--border-strong);
+  }
+  .pipe-mark {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: 1px solid var(--border-strong);
+    background: var(--bg);
+  }
+
+  .stored-num {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin-top: 12px;
+    font-size: clamp(36px, 4vw, 48px);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    transform-origin: left center;
+  }
+  .stored-num:global(.bump) .num {
+    animation: bump 180ms var(--ease);
+    color: var(--accent-strong);
+  }
+  .num {
+    transition: color 600ms var(--ease);
+  }
+  @keyframes bump {
+    40% {
+      transform: translateY(-2px);
+    }
+  }
+  .stored-num small {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-2);
+    letter-spacing: 0;
+  }
+  .stored-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+    font-size: 13px;
+    color: var(--text-2);
+  }
+  .stored-row b {
+    color: var(--text);
+  }
+  .sep {
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: var(--text-3);
+  }
+
+  .promises {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0 48px;
+    margin-top: 56px;
+    border-top: 1px solid var(--border);
+  }
+  .promises li {
+    display: flex;
+    gap: 14px;
+    padding: 20px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .promises li > span:last-child {
+    display: grid;
+    gap: 2px;
+  }
+  .promises b {
+    font-size: 16px;
+  }
+  .promises li > span:last-child > span {
+    font-size: 14px;
+    color: var(--text-2);
+    line-height: 1.6;
+  }
+  .p-icon {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 36px;
+    height: 36px;
+    border-radius: var(--r-md);
+    background: var(--success-soft);
+    color: var(--success);
+  }
+
+  @media (max-width: 860px) {
+    .head {
+      grid-template-columns: 1fr;
+    }
+    .head :global(.lock-bobo) {
+      width: 170px;
+      margin: 0;
+      justify-self: end;
+      order: -1;
+      margin-bottom: -40px;
+    }
+    .flow {
+      grid-template-columns: 1fr;
+    }
+    .pipe {
+      height: 56px;
+      flex-direction: column;
+    }
+    .pipe-line {
+      border-top: 0;
+      border-left: 1px dashed var(--border-strong);
+      height: 100%;
+    }
+    .pipe-mark svg {
+      transform: rotate(90deg);
+    }
+    .promises {
+      grid-template-columns: 1fr;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .caret {
+      animation: none;
+    }
+  }
+</style>

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <!-- 托盘图标（20/24/32px）：橘色剪影 + 墨色眼睛 + 呆毛，无底板 -->
+  <path d="M16 9.6 C14.4 8.2 14.6 6.6 16.2 5.6 C17.8 4.6 17.8 3 16.2 2" fill="none" stroke="#3A2A28" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M16 9.6 C14.4 8.2 14.6 6.6 16.2 5.6 C17.8 4.6 17.8 3 16.2 2" fill="none" stroke="#FF8A4C" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M6 29.6 Q16 30.6 26 29.6 C29.2 29.3 30.2 27.4 29.9 24.6 C29 15.4 23.4 9 16 9 C8.6 9 3 15.4 2.1 24.6 C1.8 27.4 2.8 29.3 6 29.6 Z" fill="#FF8A4C" stroke="#3A2A28" stroke-width="2" stroke-linejoin="round"/>
+  <ellipse cx="12" cy="19.5" rx="2" ry="2.6" fill="#2D2A32"/>
+  <ellipse cx="20" cy="19.5" rx="2" ry="2.6" fill="#2D2A32"/>
+</svg>

@@ -1,0 +1,40 @@
+# 轻量 CI：只在 Rust 代码变动时运行；echo-core 单测 + 全工作区检查。
+# 不做 release 构建、不打包（打包只在 release.yml 里做）。
+name: ci
+
+on:
+  push:
+    branches: [main]
+    paths: ["crates/**", "assets/**", "Cargo.toml", "Cargo.lock", ".github/workflows/ci.yml"]
+  pull_request:
+    paths: ["crates/**", "assets/**", "Cargo.toml", "Cargo.lock", ".github/workflows/ci.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.94"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # 只在 main 上写缓存，PR 复用
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # 本分支新增了网站统计依赖（url / sha2 / tungstenite），由 Cargo 在云端更新锁文件；
+      # 不在 CI 里强制 --locked，避免把依赖解析问题误报成代码失败。
+      - run: cargo test -p echo-core
+      - run: cargo check --workspace --all-targets

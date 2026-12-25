@@ -1,0 +1,147 @@
+// 键盘统计页：ANSI 键盘热力图 + 图例。
+//
+// 键的位置和尺寸以 u（一个标准键宽）为单位，由 Rust 的静态布局表给出（src/pages/keyboard/layout.rs）；
+// 这里按可用宽度算出 1u 的像素，键之间留 4px 缝。可用宽度放不下小键盘时隐藏小键盘。
+// 颜色从 surface-2 到 accent 分 5 档（Theme.heat-color），档位高时字用 on-accent。
+
+import { Theme } from "../theme.slint";
+import { Label } from "basics.slint";
+import { Tooltip } from "tooltip.slint";
+
+/// 热力图上的一个键（位置 / 尺寸单位为 u）。
+export struct KeyboardKey {
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    label: string,
+    /// 0 = 没按过，1–4 按本期最热的键分档
+    level: int,
+    tip: string,
+    /// 小键盘区（窄时隐藏）
+    numpad: bool,
+}
+
+/// 键盘热力图。`available-width` 由页面按 `Layout.content-width` 算好传入（避免宽高互相依赖）。
+export component KeyboardHeatmap inherits Rectangle {
+    in property <[KeyboardKey]> keys;
+    in property <bool> scrolling;
+    in property <length> available-width;
+    /// 入场进度（0 → 1）；为 0 时全部显示成 0 档，变成 1 时颜色 400ms 渐变到真实档位
+    in property <float> grow: 1;
+
+    /// 主键区 + 导航区 / 含小键盘的总宽（u），与 layout.rs 一致
+    property <float> width-main: 18.25;
+    property <float> width-full: 22.5;
+    property <float> height-u: 6.25;
+    /// 1u 的上限，宽屏时键盘不会大得发虚
+    property <length> max-unit: 60px;
+    /// 带小键盘时 1u 至少这么宽，否则隐藏小键盘
+    property <length> min-unit-numpad: 34px;
+    property <length> gap: Theme.space-4;
+
+    property <bool> show-numpad: root.available-width / root.width-full >= root.min-unit-numpad;
+    property <float> total-u: root.show-numpad ? root.width-full : root.width-main;
+    property <length> unit: min(root.max-unit, root.available-width / root.total-u);
+    property <length> board-width: root.total-u * root.unit - root.gap;
+    property <length> offset-x: max(0px, (root.available-width - root.board-width) / 2);
+
+    width: root.available-width;
+    height: root.height-u * root.unit - root.gap;
+
+    accessible-role: AccessibleRole.groupbox;
+    accessible-label: "按键热力图";
+
+    for key in root.keys: key-rect := Rectangle {
+        property <int> level: root.grow > 0 ? key.level : 0;
+        property <color> face: Theme.heat-color(self.level);
+        property <length> lip: 3px;
+
+        visible: !key.numpad || root.show-numpad;
+        x: root.offset-x + key.x * root.unit;
+        y: key.y * root.unit;
+        width: key.w * root.unit - root.gap;
+        height: key.h * root.unit - root.gap;
+
+        accessible-role: AccessibleRole.text;
+        accessible-label: key.tip;
+
+        // 键帽：下沿 3px 的底唇（同色深一档），像一颗真的按键；悬停时按下去
+        Rectangle {
+            y: parent.lip;
+            height: parent.height - parent.lip;
+            border-radius: Theme.radius-sm;
+            background: parent.level == 0 ? Theme.border-strong : parent.face.darker(Theme.dark ? 0.3 : 0.16);
+            animate background { duration: Theme.dur-number; easing: Theme.ease; }
+        }
+        cap := Rectangle {
+            y: !root.scrolling && ta.has-hover ? parent.lip - 1px : 0px;
+            height: parent.height - parent.lip;
+            border-radius: Theme.radius-sm;
+            background: parent.level == 0 ? Theme.surface : parent.face;
+            border-width: parent.level == 0 ? 1px : 0px;
+            border-color: Theme.border-strong;
+            animate background { duration: Theme.dur-number; easing: Theme.ease; }
+            animate y { duration: 60ms; easing: Theme.ease; }
+
+            Text {
+                x: 1px;
+                width: parent.width - 2px;
+                height: parent.height;
+                text: key.label;
+                font-size: key.w <= 1 && self.width < 40px ? 10px : Theme.caption.size;
+                font-weight: Theme.weight-semibold;
+                color: cap.parent-level >= 3 ? Theme.on-accent
+                    : cap.parent-level == 0 ? Theme.text-2
+                    : Theme.text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+                animate color { duration: Theme.dur-number; easing: Theme.ease; }
+            }
+            property <int> parent-level: key-rect.level;
+        }
+
+        ta := TouchArea { }
+        Tooltip {
+            text: key.tip;
+            active: !root.scrolling && ta.has-hover;
+        }
+    }
+}
+
+/// 图例：「少 ▢▢▢▢▢ 多」。
+export component KeyboardHeatLegend {
+    property <length> swatch: 12px;
+
+    horizontal-stretch: 0;
+
+    HorizontalLayout {
+        spacing: Theme.space-4;
+        alignment: end;
+
+        Label {
+            text: "少";
+            style: Theme.caption;
+            color: Theme.text-3;
+            vertical-alignment: center;
+        }
+        for level in 5: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: root.swatch;
+                height: root.swatch;
+                border-radius: 3px;
+                background: Theme.heat-color(level);
+                border-width: level == 0 ? 1px : 0px;
+                border-color: Theme.border;
+            }
+        }
+        Label {
+            text: "多";
+            style: Theme.caption;
+            color: Theme.text-3;
+            vertical-alignment: center;
+        }
+    }
+}

@@ -1,0 +1,163 @@
+// 仪式卡片（DESIGN 11.6）：早安 / 收工 / 里程碑 / 欢迎。
+//
+// - `CardFace`：卡片内容（上半部分波波 + accent-soft 底，下半部分标题、两三行内容、按钮）。
+//   独立小窗和通知管理页的预览（`mini: true`，缩小版）共用它。
+// - `CardWindow`：`Echo.exe --card <kind>` 的窗口。圆角、阴影、淡入上移、置顶、不抢焦点都在
+//   Rust 侧（src/card/win.rs）用 Win32 / DWM 完成，这里只画内容。
+
+import { Theme } from "../theme.slint";
+import { Label, Icons, Button, ButtonKind, IconButton, Bobo, BoboPose } from "../components.slint";
+
+export component CardFace {
+    in property <BoboPose> pose: BoboPose.wave;
+    in property <string> title;
+    /// 两三行内容，用 `\n` 分行
+    in property <string> body;
+    /// 主按钮（「开始今天」/「收工啦」/「认识一下」）
+    in property <string> button-text;
+    /// 主按钮下方的文字按钮（周一早安的「上周周报已生成」），空字符串不显示
+    in property <string> link-text;
+    /// 预览用的缩小版：尺寸约为原来的 70%，按钮不可点
+    in property <bool> mini;
+    /// 波波待机眨眼
+    in property <bool> animate: true;
+    /// 鼠标悬停（显示右上角的关闭按钮）
+    in property <bool> hovered;
+
+    callback primary();
+    callback link();
+    callback dismiss();
+    /// 点击卡片其他区域
+    callback open-main();
+
+    property <length> art-height: root.mini ? 132px : 188px;
+    property <length> pad: root.mini ? Theme.space-16 : Theme.space-24;
+
+    accessible-role: groupbox;
+    accessible-label: root.title;
+
+    // 最底层：点击卡片空白处
+    TouchArea {
+        enabled: !root.mini;
+        mouse-cursor: root.mini ? default : pointer;
+        clicked => { root.open-main(); }
+    }
+
+    // 上半部分：波波放在浅强调色底上
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.art-height;
+        background: Theme.accent-soft;
+
+        Bobo {
+            x: (parent.width - self.width) / 2;
+            y: parent.height - self.height - (root.mini ? Theme.space-12 : Theme.space-16);
+            pose: root.pose;
+            size: root.mini ? 96px : 136px;
+            idle-animation: root.animate;
+            interactive: false;
+        }
+    }
+
+    if !root.mini: IconButton {
+        x: root.width - self.width - Theme.space-8;
+        y: Theme.space-8;
+        icon: Icons.x;
+        tooltip: "关闭";
+        opacity: root.hovered ? 1 : 0;
+        animate opacity { duration: Theme.dur-micro; easing: Theme.ease; }
+        clicked => { root.dismiss(); }
+    }
+
+    VerticalLayout {
+        x: 0;
+        y: root.art-height;
+        width: root.width;
+        height: root.height - root.art-height;
+        padding: root.pad;
+        padding-top: root.mini ? Theme.space-12 : Theme.space-20;
+        spacing: root.mini ? 2px : Theme.space-4;
+
+        Label {
+            text: root.title;
+            style: root.mini ? Theme.heading : Theme.title;
+            overflow: elide;
+        }
+        Label {
+            vertical-stretch: 1;
+            vertical-alignment: top;
+            text: root.body;
+            style: root.mini ? Theme.caption : Theme.body;
+            color: Theme.text-2;
+            wrap: word-wrap;
+            overflow: elide;
+        }
+
+        HorizontalLayout {
+            spacing: Theme.space-8;
+            alignment: space-between;
+            cross-axis-alignment: center;
+
+            if root.link-text != "": Button {
+                kind: ButtonKind.text;
+                text: root.link-text;
+                icon: Icons.arrow-up-right;
+                enabled: !root.mini;
+                opacity: 1;
+                height: root.mini ? 24px : Theme.control-height;
+                clicked => { root.link(); }
+            }
+            if root.link-text == "": Rectangle { }
+            Button {
+                kind: ButtonKind.primary;
+                text: root.button-text;
+                enabled: !root.mini;
+                opacity: 1;
+                height: root.mini ? 28px : Theme.control-height;
+                clicked => { root.primary(); }
+            }
+        }
+    }
+}
+
+/// `Echo.exe --card <kind>` 的窗口（360×420）。数据由 Rust 填入，交互通过回调交回。
+export component CardWindow inherits Window {
+    in property <BoboPose> pose: BoboPose.wave;
+    in property <string> card-title;
+    in property <string> body;
+    in property <string> button-text;
+    in property <string> link-text;
+    /// 鼠标悬停（Rust 从 WM_MOUSEMOVE / WM_MOUSELEAVE 同步，悬停时暂停自动收起）
+    in property <bool> hovered;
+
+    callback primary();
+    callback link();
+    callback dismiss();
+    callback open-main();
+
+    title: root.card-title;
+    width: 360px;
+    height: 420px;
+    background: Theme.surface;
+    default-font-family: Theme.font-family;
+    default-font-size: Theme.body.size;
+    default-font-weight: Theme.weight-regular;
+    always-on-top: true;
+
+    CardFace {
+        width: root.width;
+        height: root.height;
+        pose: root.pose;
+        title: root.card-title;
+        body: root.body;
+        button-text: root.button-text;
+        link-text: root.link-text;
+        hovered: root.hovered;
+        primary => { root.primary(); }
+        link => { root.link(); }
+        dismiss => { root.dismiss(); }
+        open-main => { root.open-main(); }
+    }
+}

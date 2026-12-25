@@ -1,0 +1,69 @@
+// 屏幕使用页（DESIGN.md 11.2）。数据和回调在 `ScreenData`（screen-data.slint），Rust 侧在
+// src/pages/screen.rs 的 `setup()` 里接线。部件在 screen-parts.slint / screen-detail.slint，
+// 图表组件在 components/screen-charts.slint / screen-calendar.slint。
+
+import { Theme } from "../theme.slint";
+import { ScrollView, PageHeader, EmptyState } from "../components.slint";
+import { ScreenData } from "screen-data.slint";
+import {
+    ScreenHeaderControls, ScreenSummary, ScreenMainChart, ScreenAppTable, ScreenReports
+} from "screen-parts.slint";
+import { ScreenAppDetail } from "screen-detail.slint";
+
+export { ScreenData }
+
+export component ScreenPage {
+    /// 当前是否显示（不可见时暂停动画）
+    in property <bool> active;
+
+    /// 入场进度：第一次显示有数据的页面时 0 → 1（400ms），之后保持 1（同页只播放一次）
+    property <float> grow: 0;
+    property <bool> ready: root.active && !ScreenData.loading && ScreenData.has-data;
+    animate grow { duration: Theme.move-number; easing: Theme.ease; }
+
+    init => {
+        if (root.ready) { root.grow = 1; }
+    }
+    changed ready => {
+        if (root.ready && root.grow < 1) { root.grow = 1; }
+    }
+
+    property <bool> show-list: !ScreenData.detail-open && !ScreenData.loading;
+
+    scroll := ScrollView {
+        PageHeader {
+            title: "屏幕使用";
+            ScreenHeaderControls { }
+        }
+
+        if ScreenData.detail-open: ScreenAppDetail {
+            grow: root.grow;
+        }
+
+        if root.show-list && ScreenData.has-data: ScreenSummary {
+            animated: root.active;
+        }
+        if root.show-list && ScreenData.has-data: ScreenMainChart {
+            grow: root.grow;
+        }
+        if root.show-list && ScreenData.has-data: ScreenAppTable {
+            viewport-top: -scroll.scroll-y - self.y;
+            viewport-height: scroll.visible-height;
+            grow: root.grow;
+        }
+        if root.show-list && !ScreenData.has-data: EmptyState {
+            title: "这段时间还没有屏幕时间";
+            message: ScreenData.is-current
+                ? "开着电脑忙一会儿，我就把这里记下来啦"
+                : "那时候电脑可能在休息，换个日期看看吧";
+            animate: root.active;
+        }
+        if root.show-list: ScreenReports { }
+    }
+
+    // 打开 / 关闭应用详情时回到顶部
+    property <bool> detail-open: ScreenData.detail-open;
+    changed detail-open => {
+        scroll.scroll-y = 0;
+    }
+}

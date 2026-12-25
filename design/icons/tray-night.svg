@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <!-- 托盘图标夜间版（23:00 之后）：闭眼，呆毛耷拉 -->
+  <path d="M16 10 C16.8 7.6 19.4 6.6 21.4 7.6 C22.6 8.2 23 9.6 22.4 10.6" fill="none" stroke="#3A2A28" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M16 10 C16.8 7.6 19.4 6.6 21.4 7.6 C22.6 8.2 23 9.6 22.4 10.6" fill="none" stroke="#FF8A4C" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M6 29.6 Q16 30.6 26 29.6 C29.2 29.3 30.2 27.4 29.9 24.6 C29 15.4 23.4 9 16 9 C8.6 9 3 15.4 2.1 24.6 C1.8 27.4 2.8 29.3 6 29.6 Z" fill="#FF8A4C" stroke="#3A2A28" stroke-width="2" stroke-linejoin="round"/>
+  <g fill="none" stroke="#2D2A32" stroke-width="2" stroke-linecap="round">
+    <path d="M9.6 19.6 Q12 22 14.4 19.6"/>
+    <path d="M17.6 19.6 Q20 22 22.4 19.6"/>
+  </g>
+</svg>

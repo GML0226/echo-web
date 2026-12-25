@@ -1,0 +1,301 @@
+// 报告页（PRODUCT 2.5）：周报 / 月报 / 年度回响。从屏幕使用页的报告入口或主页底部入口进入的二级页面。
+//
+// 数据和回调在 `ReportData`，Rust 侧见 src/pages/report.rs。卡片组件在 components/report-card.slint，
+// 与离屏出图共用：`ReportRenderWindow` 由 `Echo.exe --render-report` 子进程用软件渲染器画成 PNG。
+
+import { Theme, Layout } from "../theme.slint";
+import { Page, Router } from "../router.slint";
+import {
+    ScrollView, PageHeader, EmptyState, Button, ButtonKind, IconButton, Icons, Label, BoboPose,
+    SegmentedControl, SkeletonBlock
+} from "../components.slint";
+import {
+    ReportCardData, ReportCardKind, ReportRow, ReportBar,
+    ReportLongData, LongTile, LongPart, LongApp, LongRecord, LongKey
+} from "../components/report-types.slint";
+import { ReportCard } from "../components/report-card.slint";
+import { ReportLong } from "../components/report-long.slint";
+
+export { ReportCardData, ReportCardKind, ReportRow, ReportBar }
+export { ReportLongData, LongTile, LongPart, LongApp, LongRecord, LongKey }
+
+export global ReportData {
+    /// 0 = 周报，1 = 月报，2 = 年度回响
+    in-out property <int> kind;
+    /// 「周报」
+    in-out property <string> title: "周报";
+    /// 「11 月 30 日 – 12 月 6 日」
+    in-out property <string> period-label;
+    /// 返回到哪一页（屏幕使用 / 主页）
+    in-out property <Page> back-page: Page.screen;
+    in-out property <string> back-text: "屏幕使用";
+    in-out property <bool> can-prev;
+    /// 不能翻到未来、也不能翻到还没生成的那一期
+    in-out property <bool> can-next;
+
+    /// 查询还没回来（不显示空状态，避免闪一下）
+    in-out property <bool> loading: true;
+    /// 年度回响还没开放（12 月 15 日之前的今年）
+    in-out property <bool> locked;
+    in-out property <string> empty-title;
+    in-out property <string> empty-text;
+    in-out property <[ReportCardData]> cards;
+    /// 长图版的数据（与 `cards` 同一次查询）
+    in-out property <ReportLongData> long;
+    /// 0 = 长图（默认），1 = 卡片
+    in-out property <int> view-mode;
+
+    /// 正在导出 PNG
+    in-out property <bool> saving;
+    /// 导出结果（空串不显示）
+    in-out property <string> notice;
+    /// 导出成功时显示「打开所在文件夹」
+    in-out property <bool> notice-ok;
+
+    callback prev();
+    callback next();
+    /// 卡片版：整组卡片竖排拼成一张图
+    callback save-all();
+    /// 长图版：整页报告导出成一张长图
+    callback save-long();
+    /// 只保存第 index 张
+    callback save-card(index: int);
+    callback open-folder();
+}
+
+/// 一张卡片 + 悬停时右上角的「保存这张」。
+component ReportSlot inherits Rectangle {
+    in property <ReportCardData> card;
+    in property <int> index;
+    in property <bool> live;
+    in property <float> grow;
+
+    in property <length> slot-width: 360px;
+    width: root.slot-width;
+    height: 640px;
+    // 离开视口时整张跳过，不逐个遍历卡内的图表、文字和插画。
+    clip: true;
+
+    ta := TouchArea {
+        ReportCard {
+            width: root.width;
+            card: root.card;
+            live: root.live;
+            grow: root.grow;
+        }
+        if ta.has-hover && !ReportData.saving: Button {
+            x: root.width - self.width - Theme.space-16;
+            y: Theme.space-16;
+            text: "保存这张";
+            icon: Icons.download;
+            clicked => { ReportData.save-card(root.index); }
+        }
+    }
+}
+
+export component ReportPage {
+    in property <bool> active;
+
+    /// 卡片入场：每次换一期都从 0 生长（DESIGN 7：400ms）
+    property <float> grow: 0;
+    property <bool> ready: root.active && !ReportData.loading && ReportData.cards.length > 0;
+    animate grow { duration: Theme.move-number; easing: Theme.ease; }
+    init => {
+        if (root.ready) { root.grow = 1; }
+    }
+    changed ready => {
+        root.grow = root.ready ? 1 : 0;
+    }
+    changed active => {
+        if (root.active) { keys.focus(); }
+    }
+
+    /// 长图版最宽 720，超出部分两侧均分留白（按正文可用宽度算，避免和布局形成绑定环）
+    property <length> long-pad: max(0px, (Layout.content-width - 720px) / 2);
+
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) { Router.go(ReportData.back-page); return accept; }
+            if (event.text == Key.LeftArrow && ReportData.can-prev) { ReportData.prev(); return accept; }
+            if (event.text == Key.RightArrow && ReportData.can-next) { ReportData.next(); return accept; }
+            reject
+        }
+
+        scroll := ScrollView {
+            PageHeader {
+                back-label: ReportData.back-text;
+                back => { Router.go(ReportData.back-page); }
+                title: ReportData.title;
+                subtitle: ReportData.period-label;
+
+                IconButton {
+                    icon: Icons.chevron-left;
+                    tooltip: ReportData.kind == 0 ? "上一周" : ReportData.kind == 1 ? "上个月" : "上一年";
+                    enabled: ReportData.can-prev;
+                    clicked => { ReportData.prev(); }
+                }
+                IconButton {
+                    icon: Icons.chevron-right;
+                    tooltip: ReportData.kind == 0 ? "下一周" : ReportData.kind == 1 ? "下个月" : "下一年";
+                    enabled: ReportData.can-next;
+                    clicked => { ReportData.next(); }
+                }
+                SegmentedControl {
+                    items: ["长图", "卡片"];
+                    segment-width: 56px;
+                    current-index <=> ReportData.view-mode;
+                }
+                Button {
+                    kind: ButtonKind.primary;
+                    icon: Icons.image;
+                    text: ReportData.saving ? "正在保存…" : ReportData.view-mode == 0 ? "保存长图" : "保存为图片";
+                    tooltip: ReportData.view-mode == 0 ? "整份报告导出成一张适合手机查看的长图" : "整组卡片竖排拼成一张图";
+                    enabled: !ReportData.saving && !ReportData.loading && ReportData.cards.length > 0;
+                    clicked => {
+                        if (ReportData.view-mode == 0) { ReportData.save-long(); } else { ReportData.save-all(); }
+                    }
+                }
+            }
+
+            if ReportData.notice != "": HorizontalLayout {
+                alignment: start;
+                Rectangle {
+                    background: Theme.surface-2;
+                    border-radius: Theme.radius-md;
+                    HorizontalLayout {
+                        padding-left: Theme.space-12;
+                        padding-right: Theme.space-4;
+                        spacing: Theme.space-8;
+                        height: 36px;
+                        Label {
+                            text: ReportData.notice;
+                            style: Theme.body;
+                            color: Theme.text-2;
+                            overflow: elide;
+                            max-width: min(560px, scroll.width - 320px);
+                        }
+                        if ReportData.notice-ok: Button {
+                            kind: ButtonKind.text;
+                            text: "打开所在文件夹";
+                            clicked => { ReportData.open-folder(); }
+                        }
+                        IconButton {
+                            icon: Icons.x;
+                            tooltip: "关闭";
+                            size: 28px;
+                            clicked => { ReportData.notice = ""; }
+                        }
+                    }
+                }
+            }
+
+            if !ReportData.loading && ReportData.cards.length == 0: EmptyState {
+                pose: ReportData.locked ? BoboPose.glasses : BoboPose.empty;
+                title: ReportData.empty-title;
+                message: ReportData.empty-text;
+                animate: root.active;
+            }
+
+            // 查询中：按长图的版式摆出骨架
+            if ReportData.loading && !ReportData.locked: HorizontalLayout {
+                padding-left: root.long-pad;
+                padding-right: root.long-pad;
+                VerticalLayout {
+                    spacing: Theme.space-24;
+                    SkeletonBlock { height: 220px; border-radius: Theme.radius-xl; }
+                    SkeletonBlock { width: 96px; height: 20px; }
+                    HorizontalLayout {
+                        spacing: Theme.space-12;
+                        for i in 3: SkeletonBlock { height: 112px; border-radius: Theme.radius-lg; }
+                    }
+                    SkeletonBlock { height: 240px; border-radius: Theme.radius-lg; }
+                }
+            }
+
+            if !ReportData.loading && ReportData.view-mode == 0 && ReportData.cards.length > 0: HorizontalLayout {
+                padding-left: root.long-pad;
+                padding-right: root.long-pad;
+                ReportLong {
+                    data: ReportData.long;
+                    compact: Layout.content-width < 600px;
+                    live: root.active;
+                    grow: root.grow;
+                }
+            }
+
+            if !ReportData.loading && ReportData.view-mode == 1 && ReportData.cards.length > 0: grid := Rectangle {
+                property <length> gap: Theme.space-16;
+                property <int> cols: clamp(floor((self.width + self.gap) / (336px + self.gap)), 1, 4);
+                property <length> slot-width: (self.width - (self.cols - 1) * self.gap) / self.cols;
+                property <int> rows: ceil(ReportData.cards.length / self.cols);
+                height: self.rows * 640px + max(0, self.rows - 1) * self.gap;
+
+                for card[i] in ReportData.cards: ReportSlot {
+                    slot-width: grid.slot-width;
+                    x: mod(i, grid.cols) * (grid.slot-width + grid.gap);
+                    y: floor(i / grid.cols) * (640px + grid.gap);
+                    card: card;
+                    index: i;
+                    live: root.active;
+                    grow: root.grow;
+                }
+            }
+        }
+    }
+
+    // 切换期间时回到顶部
+    property <string> period: ReportData.period-label;
+    changed period => {
+        scroll.scroll-y = 0;
+    }
+}
+
+/// 离屏出图用的窗口：浅底上竖排卡片，四周留 24。整组 = 长图，单张 = 只放一张。
+/// Rust 侧（src/pages/report/render.rs）按卡片数设置窗口大小、2 倍缩放，再 `take_snapshot()`。
+export component ReportRenderWindow inherits Window {
+    in property <[ReportCardData]> cards;
+
+    background: Theme.bg;
+    default-font-family: Theme.font-family;
+    default-font-size: Theme.body.size;
+    default-font-weight: Theme.weight-regular;
+
+    VerticalLayout {
+        padding: Theme.space-24;
+        spacing: Theme.space-24;
+        alignment: start;
+        for card in root.cards: HorizontalLayout {
+            alignment: center;
+            ReportCard {
+                width: 360px;
+                card: card;
+                live: false;
+                grow: 1;
+            }
+        }
+    }
+}
+
+/// 长图离屏出图：浅底上放整页报告，四周留 28。宽度由 Rust 设定（默认 440，像手机屏幕），
+/// 高度先按 `content-height` 量出来再设窗口大小（src/pages/report/render.rs）。
+export component ReportLongRenderWindow inherits Window {
+    in property <ReportLongData> data;
+    out property <length> content-height: layout.preferred-height;
+
+    background: Theme.bg;
+    default-font-family: Theme.font-family;
+    default-font-size: Theme.body.size;
+    default-font-weight: Theme.weight-regular;
+
+    layout := VerticalLayout {
+        padding: 28px;
+        alignment: start;
+        ReportLong {
+            data: root.data;
+            compact: true;
+            live: false;
+            grow: 1;
+        }
+    }
+}

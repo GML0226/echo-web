@@ -1,0 +1,344 @@
+---
+import Icon from "./Icon.astro";
+import Bobo from "./Bobo.astro";
+import Swatches from "./Swatches.astro";
+import { dicts, type Lang } from "../i18n";
+import { url, REPO, DOWNLOAD } from "../lib/site";
+import logo from "../../../design/icons/app-icon-small.svg?raw";
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const t = dicts[lang];
+const other: Lang = lang === "zh" ? "en" : "zh";
+const home = url(t.path);
+const links = [
+  { href: `${home}#features`, label: t.nav.features },
+  { href: `${home}#privacy`, label: t.nav.privacy },
+  { href: `${home}#light`, label: t.nav.light },
+  { href: `${home}#gallery`, label: t.nav.gallery },
+  { href: `${home}#faq`, label: t.nav.faq },
+];
+const themes = [
+  { id: "light", icon: "sun", label: t.theme.light },
+  { id: "dark", icon: "moon", label: t.theme.dark },
+  { id: "system", icon: "monitor", label: t.theme.system },
+];
+const brandSvg = logo.replace("<svg", '<svg aria-hidden="true" width="30" height="30"');
+---
+
+<header class="nav" data-nav>
+  <div class="wrap nav-in">
+    <a class="brand" href={home} aria-label="Echo">
+      <span class="brand-mark" set:html={brandSvg} />
+      <span class="brand-word">Echo</span>
+    </a>
+
+    <nav class="nav-links" aria-label={t.nav.menu}>
+      {links.map((l) => <a href={l.href}>{l.label}</a>)}
+    </nav>
+
+    <div class="nav-tools">
+      <div class="pop-wrap" data-pop>
+        <button class="icon-btn accent-btn" aria-label={t.accent.label} aria-expanded="false" data-pop-toggle>
+          <span class="accent-dot" />
+        </button>
+        <div class="pop card" role="dialog" aria-label={t.accent.label} hidden data-pop-panel>
+          <p class="pop-title">{t.accent.label}</p>
+          <Swatches lang={lang} size="sm" />
+        </div>
+      </div>
+
+      <div class="seg seg-icons theme-seg" role="group" aria-label={t.theme.label} data-theme-seg>
+        <span class="seg-thumb" aria-hidden="true" />
+        {
+          themes.map((th) => (
+            <button data-set-theme={th.id} aria-pressed="false" aria-label={th.label} title={th.label}>
+              <Icon name={th.icon} size={16} />
+            </button>
+          ))
+        }
+      </div>
+
+      <a class="icon-btn lang-btn" href={url(dicts[other].path)} hreflang={dicts[other].htmlLang} lang={dicts[other].htmlLang} data-lang-link>
+        <Icon name="globe" size={18} />
+        <span>{t.langSwitch}</span>
+      </a>
+
+      <a class="icon-btn gh-btn" href={REPO} aria-label="GitHub" title="GitHub" rel="noopener">
+        <Icon name="github" size={18} />
+      </a>
+
+      <a class="btn btn-primary btn-sm nav-dl" href={DOWNLOAD} rel="noopener">
+        <Icon name="download" size={16} />
+        <span>{t.nav.download}</span>
+      </a>
+
+      <button class="icon-btn menu-btn" aria-label={t.nav.menu} aria-expanded="false" aria-controls="nav-sheet" data-menu>
+        <Icon name="menu" />
+      </button>
+    </div>
+  </div>
+
+  <div class="sheet" id="nav-sheet" hidden data-sheet>
+    <div class="wrap sheet-in">
+      <nav class="sheet-links" aria-label={t.nav.menu}>
+        {links.map((l) => <a href={l.href}>{l.label}</a>)}
+      </nav>
+      <div class="sheet-row">
+        <span>{t.theme.label}</span>
+        <div class="seg seg-icons" role="group" aria-label={t.theme.label} data-theme-seg>
+          <span class="seg-thumb" aria-hidden="true" />
+          {
+            themes.map((th) => (
+              <button data-set-theme={th.id} aria-pressed="false" aria-label={th.label}>
+                <Icon name={th.icon} size={16} />
+              </button>
+            ))
+          }
+        </div>
+      </div>
+      <div class="sheet-row">
+        <span>{t.accent.label}</span>
+        <Swatches lang={lang} size="sm" />
+      </div>
+      <div class="sheet-row">
+        <a class="btn" href={url(dicts[other].path)} lang={dicts[other].htmlLang} data-lang-link>
+          <Icon name="globe" size={16} />{t.langSwitch}
+        </a>
+        <a class="btn" href={REPO} rel="noopener"><Icon name="github" size={16} />GitHub</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- 切换主题时波波探出来说一句（一次性，2.4 秒后收起） -->
+  <div class="theme-toast card" role="status" aria-live="polite" data-theme-toast hidden>
+    <span class="toast-art toast-dark"><Bobo pose="moon" size={56} hop={false} /></span>
+    <span class="toast-art toast-light"><Bobo pose="wave" size={56} hop={false} /></span>
+    <span class="toast-text" data-dark={t.theme.toastDark} data-light={t.theme.toastLight} />
+  </div>
+</header>
+
+<style>
+  .nav {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    background: var(--bg);
+    border-bottom: 1px solid transparent;
+    transition:
+      border-color var(--dur-state) var(--ease),
+      background-color var(--dur-page) var(--ease);
+  }
+  .nav.is-scrolled {
+    border-bottom-color: var(--border);
+  }
+  .nav-in {
+    display: flex;
+    align-items: center;
+    gap: 28px;
+    height: 64px;
+  }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 19px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+  .brand-mark {
+    display: block;
+    transition: transform 320ms var(--ease);
+  }
+  .brand:hover .brand-mark {
+    transform: rotate(-8deg) translateY(-1px);
+  }
+  .nav-links {
+    display: flex;
+    gap: 4px;
+  }
+  .nav-links a {
+    padding: 6px 12px;
+    border-radius: var(--r-md);
+    font-size: 15px;
+    color: var(--text-2);
+    transition:
+      background-color var(--dur-micro) var(--ease),
+      color var(--dur-micro) var(--ease);
+  }
+  .nav-links a:hover {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+  .nav-tools {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .accent-dot {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow:
+      0 0 0 3px var(--bg),
+      0 0 0 4px var(--border-strong);
+    transition: background-color var(--dur-state) var(--ease);
+  }
+  .pop-wrap {
+    position: relative;
+  }
+  .pop {
+    position: absolute;
+    top: calc(100% + 10px);
+    right: -8px;
+    padding: 14px 16px 16px;
+    box-shadow: var(--shadow-pop);
+    border-radius: var(--r-lg);
+    animation: pop-in var(--dur-state) var(--ease);
+  }
+  .pop-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-3);
+    margin-bottom: 10px;
+  }
+  @keyframes pop-in {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+  }
+
+  .seg-icons {
+    grid-auto-columns: 32px;
+  }
+  .seg-icons button {
+    display: grid;
+    place-items: center;
+    height: 28px;
+    padding: 0;
+  }
+  .lang-btn {
+    width: auto;
+    padding: 0 10px;
+    gap: 6px;
+    display: inline-flex;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .nav-dl {
+    margin-left: 6px;
+  }
+  .menu-btn {
+    display: none;
+  }
+
+  .sheet {
+    border-top: 1px solid var(--border);
+    background: var(--bg);
+    padding-block: 12px 24px;
+  }
+  .sheet-links {
+    display: grid;
+  }
+  .sheet-links a {
+    padding: 14px 4px;
+    font-size: 18px;
+    font-weight: 600;
+    border-bottom: 1px solid var(--border);
+  }
+  .sheet-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 16px;
+    font-size: 15px;
+    color: var(--text-2);
+  }
+  .sheet-row .btn {
+    flex: 1;
+  }
+
+  .theme-toast {
+    position: fixed;
+    top: 76px;
+    right: 24px;
+    z-index: 60;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 18px 8px 10px;
+    border-radius: var(--r-xl);
+    box-shadow: var(--shadow-pop);
+    font-size: 14px;
+    font-weight: 600;
+    animation: toast-in 360ms var(--ease);
+  }
+  .toast-art {
+    display: none;
+  }
+  :global(html[data-theme="dark"]) .toast-dark,
+  :global(html[data-theme="light"]) .toast-light {
+    display: block;
+    animation: bobo-pop 520ms var(--ease) both;
+  }
+  @keyframes toast-in {
+    from {
+      opacity: 0;
+      transform: translateY(-8px);
+    }
+  }
+  @keyframes bobo-pop {
+    0% {
+      transform: scale(0.6, 0.6) translateY(8px);
+    }
+    45% {
+      transform: scale(0.92, 1.1) translateY(-4px);
+    }
+    75% {
+      transform: scale(1.06, 0.94);
+    }
+    100% {
+      transform: none;
+    }
+  }
+
+  @media (max-width: 1080px) {
+    .nav-links {
+      display: none;
+    }
+  }
+  @media (max-width: 760px) {
+    .theme-seg,
+    .pop-wrap,
+    .lang-btn,
+    .gh-btn {
+      display: none;
+    }
+    .menu-btn {
+      display: grid;
+    }
+    .nav-dl span {
+      display: none;
+    }
+    .nav-dl {
+      width: 36px;
+      padding: 0;
+    }
+    .theme-toast {
+      right: 12px;
+      left: 12px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .toast-art,
+    .theme-toast {
+      animation: none !important;
+    }
+  }
+</style>

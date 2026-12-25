@@ -1,0 +1,96 @@
+[workspace]
+resolver = "3"
+members = ["crates/echo-core", "crates/echo-daemon", "crates/echo-ui"]
+# 技术验证和资源工具是独立项目，不并入 workspace
+exclude = ["spikes", "tools"]
+
+[workspace.package]
+version = "0.2.2"
+edition = "2024"
+rust-version = "1.94"
+license = "GPL-3.0-only"
+authors = ["Mystic-Stars"]
+publish = false
+
+# 全部依赖在这里统一声明版本，各 crate 用 `xxx.workspace = true` 引用，不要再改这里的版本。
+[workspace.dependencies]
+echo-core = { path = "crates/echo-core" }
+
+# 界面（仅 echo-ui）。slint 1.19 要求 Rust 1.95，当前工具链是 1.94，先固定在 1.18.x。
+slint = "~1.18.1"
+slint-build = "~1.18.1"
+# 报告 PNG 导出（echo-ui）。slint 的图片解码已经依赖它，不增加体积
+png = "0.18.1"
+
+# daemon 的 Win32 调用
+windows-sys = { version = "0.101.0", features = [
+  "Win32_Foundation",
+  "Win32_Globalization",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Gdi",
+  "Win32_Networking_WinHttp",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_Console",
+  "Win32_System_Diagnostics_Debug",
+  "Win32_System_IO",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_System_Pipes",
+  "Win32_System_Power",
+  "Win32_System_ProcessStatus",
+  "Win32_System_RemoteDesktop",
+  "Win32_System_Registry",
+  "Win32_System_Shutdown",
+  "Win32_System_StationsAndDesktops",
+  "Win32_System_SystemInformation",
+  "Win32_System_SystemServices",
+  "Win32_System_Threading",
+  "Win32_System_Time",
+  "Win32_System_WindowsProgramming",
+  "Win32_UI_Accessibility",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_PropertiesSystem",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+# 仅 WinRT Toast
+windows = { version = "0.101.0", features = [
+  "Data_Xml_Dom",
+  "Foundation",
+  "UI_Notifications",
+  "Win32_Foundation",
+  "Win32_System_Com",
+  "Win32_UI_Shell",
+] }
+
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+toml = "1.2.3"
+# 检查更新：校验下载的安装包（echo-ui）
+sha2 = "0.10.9"
+time = { version = "0.3.55", features = ["local-offset", "formatting", "macros"] }
+url = "2.5.9"
+# 网站统计的本机 WebSocket 服务端（仅 daemon 使用，阻塞式、无 TLS）
+tungstenite = "0.30.0"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

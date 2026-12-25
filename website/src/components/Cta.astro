@@ -1,0 +1,87 @@
+---
+import Icon from "./Icon.astro";
+import Bobo from "./Bobo.astro";
+import { dicts, type Lang } from "../i18n";
+import { DOWNLOAD, DOWNLOAD_SIZE, REPO, VERSION } from "../lib/site";
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const t = dicts[lang];
+const c = t.cta;
+---
+
+<section class="section cta" id="get" aria-labelledby="cta-title">
+  <div class="wrap">
+    <div class="box reveal">
+      <Bobo pose="celebrate" size={230} class="party" />
+      <h2 id="cta-title" class="title">{c.title}</h2>
+      <p class="body">{c.body}</p>
+      <div class="actions">
+        <a class="btn btn-primary btn-lg" href={DOWNLOAD} rel="noopener"><Icon name="download" />{c.download}</a>
+        <a class="btn btn-lg" href={REPO} rel="noopener"><Icon name="github" />{c.github}</a>
+      </div>
+      <p class="req num">v{VERSION}{DOWNLOAD_SIZE && ` · ${DOWNLOAD_SIZE}`} · {c.req}</p>
+    </div>
+  </div>
+</section>
+
+<style>
+  .cta {
+    padding-top: 160px;
+  }
+  .box {
+    position: relative;
+    padding: 72px 56px 56px;
+    border-radius: 28px;
+    background: var(--bobo-soft);
+    border: 1px solid var(--border);
+    text-align: center;
+  }
+  .box :global(.party) {
+    position: absolute;
+    left: 50%;
+    top: -150px;
+    width: 230px;
+    translate: -50% 0;
+  }
+  .title {
+    margin-top: 40px;
+    font-size: clamp(30px, 4.2vw, 52px);
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+  }
+  :global(html[data-lang="en"]) .title {
+    letter-spacing: -0.035em;
+  }
+  .body {
+    margin-top: 14px;
+    font-size: 18px;
+    color: var(--text-2);
+  }
+  .actions {
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 32px;
+  }
+  .req {
+    margin-top: 20px;
+    font-size: 13px;
+    color: var(--text-3);
+  }
+  @media (max-width: 640px) {
+    .box {
+      padding: 64px 20px 36px;
+    }
+    .box :global(.party) {
+      width: 170px;
+      top: -110px;
+    }
+    .actions .btn {
+      flex: 1 1 100%;
+    }
+  }
+</style>

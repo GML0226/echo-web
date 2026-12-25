@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- Echo 应用图标（48px 以上使用）。颜色取自 design/mascot/BRIEF.md -->
+  <defs>
+    <clipPath id="body">
+      <path d="M74 204 Q128 210 182 204 C200 203 206 190 204 172 C200 118 172 86 128 86 C84 86 56 118 52 172 C50 190 56 203 74 204 Z"/>
+    </clipPath>
+  </defs>
+  <!-- 底板 -->
+  <rect x="10" y="10" width="236" height="236" rx="58" fill="#FFF1E4" stroke="#3A2A28" stroke-width="6"/>
+  <!-- 两侧声波 -->
+  <g fill="none" stroke="#3A2A28" stroke-width="7" stroke-linecap="round">
+    <path d="M44 112 Q34 136 44 160"/>
+    <path d="M28 100 Q12 136 28 172"/>
+    <path d="M212 112 Q222 136 212 160"/>
+    <path d="M228 100 Q244 136 228 172"/>
+  </g>
+  <!-- 呆毛 -->
+  <path d="M128 88 C119 80 119 72 127 66 C135 60 136 52 130 46 C126 42 120 44 120 49" fill="none" stroke="#3A2A28" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M128 88 C119 80 119 72 127 66 C135 60 136 52 130 46 C126 42 120 44 120 49" fill="none" stroke="#FF8A4C" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- 身体 + 硬边暗部 -->
+  <path d="M74 204 Q128 210 182 204 C200 203 206 190 204 172 C200 118 172 86 128 86 C84 86 56 118 52 172 C50 190 56 203 74 204 Z" fill="#FF8A4C"/>
+  <path clip-path="url(#body)" d="M40 180 C92 196 164 192 190 160 C200 140 200 116 188 98 L240 98 L240 240 L40 240 Z" fill="#E86A35"/>
+  <path d="M74 204 Q128 210 182 204 C200 203 206 190 204 172 C200 118 172 86 128 86 C84 86 56 118 52 172 C50 190 56 203 74 204 Z" fill="none" stroke="#3A2A28" stroke-width="7" stroke-linejoin="round"/>
+  <!-- 肚子声波弧线 -->
+  <g fill="none" stroke="#FFB27F" stroke-width="5" stroke-linecap="round">
+    <path d="M98 168 Q128 182 158 168"/>
+    <path d="M88 182 Q128 198 168 182"/>
+  </g>
+  <!-- 腮红 -->
+  <ellipse cx="92" cy="152" rx="10" ry="6" fill="#FF9EAA"/>
+  <ellipse cx="164" cy="152" rx="10" ry="6" fill="#FF9EAA"/>
+  <!-- 眼睛 -->
+  <ellipse cx="106" cy="134" rx="8.5" ry="11" fill="#2D2A32"/>
+  <ellipse cx="150" cy="134" rx="8.5" ry="11" fill="#2D2A32"/>
+  <circle cx="103.5" cy="129.5" r="3" fill="#FFFFFF"/>
+  <circle cx="147.5" cy="129.5" r="3" fill="#FFFFFF"/>
+  <!-- 嘴 -->
+  <path d="M121 146 Q128 153 135 146" fill="none" stroke="#3A2A28" stroke-width="4.5" stroke-linecap="round"/>
+  <!-- 小手 -->
+  <circle cx="62" cy="176" r="13" fill="#FF8A4C" stroke="#3A2A28" stroke-width="6"/>
+  <circle cx="194" cy="176" r="13" fill="#E86A35" stroke="#3A2A28" stroke-width="6"/>
+</svg>

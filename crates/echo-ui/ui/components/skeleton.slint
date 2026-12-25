@@ -1,0 +1,15 @@
+// 骨架屏：数据还没回来时，按真实版式先摆出灰色占位块，避免内容到来时布局跳动。
+//
+// 占位块轻轻呼吸（透明度 0.55 ↔ 1，1.4 秒一周期）；系统关闭动画效果时静止。
+// 只在加载期间实例化，加载完成后整块移除，不会持续重绘。
+
+import { Theme } from "../theme.slint";
+
+/// 一个占位块。放在 surface-2 底上时把 `on-muted` 设为 true，换成更深一点的颜色。
+export component SkeletonBlock inherits Rectangle {
+    in property <bool> on-muted;
+    border-radius: Theme.radius-sm;
+    background: root.on-muted ? Theme.border : Theme.surface-2;
+    opacity: Theme.reduce-motion ? 1 : 0.775 + 0.225 * sin(animation-tick() / 1400ms * 360deg);
+    accessible-role: none;
+}

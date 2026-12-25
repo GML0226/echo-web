@@ -1,0 +1,162 @@
+// 成就解锁的庆祝卡片（PRODUCT 2.6）：界面启动时有待庆祝的成就就弹出，多个依次显示。
+//
+// 模态：遮罩 + 居中卡片（radius-xl、shadow-pop）。上半部分是波波撒花（只有波波可以弹跳），
+// 下半部分「解锁成就」+ 名称 + 描述 + 「收下啦」。系统关闭动画效果时不弹跳、不位移，只淡入。
+
+import { Theme } from "../theme.slint";
+import { Label } from "basics.slint";
+import { Button, ButtonKind } from "button.slint";
+import { Bobo, BoboPose } from "bobo.slint";
+
+export component CelebrateCard {
+    in property <string> name;
+    in property <string> description;
+    /// 「1 / 3」，只有一个时为空
+    in property <string> counter;
+    /// 每换一张加 1，用来重播入场动画
+    in property <int> serial;
+    callback accepted();
+
+    property <bool> entered;
+    property <length> card-shift: Theme.reduce-motion ? 0px : 16px;
+
+    function replay() {
+        root.entered = false;
+        enter-timer.running = true;
+    }
+    init => {
+        root.replay();
+        keys.focus();
+    }
+    changed serial => {
+        root.replay();
+        keys.focus();
+    }
+
+    // 下一帧再置位，让状态切换产生动画
+    enter-timer := Timer {
+        interval: 16ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.entered = true;
+        }
+    }
+
+    // 遮罩：吞掉所有点击（必须点「收下啦」）
+    Rectangle {
+        background: Theme.dark ? Theme.bg.transparentize(0.3) : Theme.text.transparentize(0.72);
+        opacity: root.entered ? 1 : 0;
+        animate opacity { duration: Theme.dur-state; easing: Theme.ease; }
+        TouchArea { }
+    }
+
+    // 只有进场有动画；换下一张时先瞬间复位，再重新进场
+    states [
+        shown when root.entered: {
+            card.opacity: 1;
+            card.y: (root.height - card.height) / 2;
+            bobo.opacity: 1;
+            bobo.y: bobo-area.height - bobo.height - Theme.space-20;
+            in {
+                animate card.opacity { duration: Theme.dur-state; easing: Theme.ease; }
+                animate card.y { duration: Theme.move-state; easing: Theme.ease; }
+                animate bobo.opacity { duration: Theme.dur-state; easing: Theme.ease; }
+                animate bobo.y { duration: Theme.reduce-motion ? 0ms : 640ms; delay: Theme.reduce-motion ? 0ms : 80ms; easing: ease-out-bounce; }
+            }
+        }
+    ]
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape || event.text == Key.Return || event.text == " ") {
+                root.accepted();
+                return accept;
+            }
+            // 模态：其余按键（包括 Ctrl+数字 之外的输入）不往下传
+            return accept;
+        }
+    }
+
+    card := Rectangle {
+        width: min(360px, root.width - 2 * Theme.space-24);
+        height: content.preferred-height;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2 + root.card-shift;
+        opacity: 0;
+        border-radius: Theme.radius-xl;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.surface;
+        clip: true;
+        drop-shadow-offset-x: Theme.shadow-pop.x;
+        drop-shadow-offset-y: Theme.shadow-pop.y;
+        drop-shadow-blur: Theme.shadow-pop.blur;
+        drop-shadow-color: Theme.shadow-pop.color;
+        accessible-role: groupbox;
+        accessible-label: "解锁成就：" + root.name;
+
+        TouchArea { }
+
+        content := VerticalLayout {
+            spacing: 0;
+
+            // 插画区：浅杏橘底（波波的颜色固定，不随强调色变化）
+            bobo-area := Rectangle {
+                height: 184px;
+                background: Theme.bobo-soft;
+
+                bobo := Bobo {
+                    pose: BoboPose.celebrate;
+                    size: 128px;
+                    interactive: true;
+                    idle-animation: false;
+                    x: (parent.width - self.width) / 2;
+                    // 弹跳进场：从上方落下，带弹性落定（只有波波可以弹跳）
+                    y: parent.height - self.height - Theme.space-20 - (Theme.reduce-motion ? 0px : 56px);
+                    opacity: 0;
+                }
+
+                if root.counter != "": Label {
+                    x: parent.width - self.width - Theme.space-16;
+                    y: Theme.space-12;
+                    text: root.counter;
+                    style: Theme.caption;
+                    color: Theme.text-2;
+                }
+            }
+
+            VerticalLayout {
+                padding: Theme.space-24;
+                padding-top: Theme.space-20;
+                spacing: Theme.space-4;
+
+                Label {
+                    text: "解锁成就";
+                    style: Theme.caption;
+                    color: Theme.accent-strong;
+                    horizontal-alignment: center;
+                }
+                Label {
+                    text: root.name;
+                    style: Theme.title;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                Label {
+                    text: root.description;
+                    style: Theme.body;
+                    color: Theme.text-2;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                Rectangle { height: Theme.space-16; }
+                Button {
+                    kind: ButtonKind.primary;
+                    text: "收下啦";
+                    clicked => { root.accepted(); }
+                }
+            }
+        }
+    }
+}

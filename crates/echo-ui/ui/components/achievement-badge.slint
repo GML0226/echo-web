@@ -1,0 +1,169 @@
+// 成就徽章（PRODUCT 2.6 / DESIGN 4）：圆形底 + Lucide 线性图标，精确矢量，不发光、不用填充彩色图标。
+//
+// 已解锁：实心强调色奖章 + 下沿深一档的底唇 + on-accent 图标；未解锁：灰色奖章 + text-3 图标 + 进度条；
+// 隐藏型未解锁：底上只写「???」。
+
+import { Theme } from "../theme.slint";
+import { Label, Icon, KeyboardFocus, FocusRing } from "basics.slint";
+import { ProgressBar } from "card.slint";
+import { Tooltip } from "tooltip.slint";
+import { AchievementIcons } from "achievement-icons.slint";
+
+/// 徽章墙的一格（Rust：src/pages/achievement.rs 填充）。
+export struct AchievementBadgeData {
+    id: string,
+    /// 显示名（隐藏型未解锁时是「???」）
+    name: string,
+    /// 条件（隐藏型未解锁时是「解锁时才揭晓」）
+    description: string,
+    /// `AchievementIcons.list` 的序号
+    icon: int,
+    unlocked: bool,
+    /// 隐藏型且未解锁
+    masked: bool,
+    /// 0–1
+    progress: float,
+    /// 「72%」/「12,345 / 1,000,000 次」
+    progress-text: string,
+    /// 「12 月 3 日解锁」；未解锁为空
+    unlocked-text: string,
+}
+
+/// 一组（累计 / 时刻 / 习惯 / 隐藏）。
+export struct AchievementGroupData {
+    title: string,
+    /// 「已解锁 3 / 10」
+    caption: string,
+    items: [AchievementBadgeData],
+}
+
+/// 圆形徽章本体。
+export component AchievementMedal {
+    in property <AchievementBadgeData> badge;
+    in property <length> size: 56px;
+
+    property <length> lip: max(3px, round(root.size / 18 / 1px) * 1px);
+
+    width: root.size;
+    height: root.size + root.lip;
+
+    // 底唇
+    Rectangle {
+        y: root.lip;
+        height: root.size;
+        border-radius: root.size / 2;
+        background: root.badge.unlocked ? Theme.accent-lip : Theme.border-strong;
+    }
+    Rectangle {
+        y: 0;
+        height: root.size;
+        border-radius: root.size / 2;
+        background: root.badge.unlocked ? Theme.accent : Theme.surface-2;
+        border-width: root.badge.unlocked ? 0px : 1px;
+        border-color: Theme.border-strong;
+    }
+    if !root.badge.masked: Icon {
+        y: (root.size - self.height) / 2;
+        source: AchievementIcons.get(root.badge.icon);
+        size: round(root.size * 0.43 / 1px) * 1px;
+        color: root.badge.unlocked ? Theme.on-accent : Theme.text-3;
+    }
+    if root.badge.masked: Label {
+        y: 0;
+        height: root.size;
+        text: "???";
+        style: root.size >= 64px ? Theme.heading : Theme.body-strong;
+        color: Theme.text-3;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+/// 徽章墙里的一格：徽章 + 名称 + 进度（或解锁日期）。悬停显示条件，点击选中（详情显示在页顶）。
+export component AchievementTile inherits Rectangle {
+    in property <AchievementBadgeData> badge;
+    in property <bool> selected;
+    callback clicked();
+
+    background: root.selected ? Theme.accent-soft
+        : ta.pressed ? Theme.surface-pressed : ta.has-hover ? Theme.surface-hover : Theme.transparent;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: root.selected ? Theme.accent-line : Theme.transparent;
+    animate background, border-color { duration: Theme.dur-micro; easing: Theme.ease; }
+
+    accessible-role: button;
+    accessible-label: root.badge.name;
+    accessible-description: root.badge.unlocked ? root.badge.unlocked-text : root.badge.progress-text;
+    accessible-action-default => { root.clicked(); }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    focus := KeyboardFocus {
+        activated => { root.clicked(); }
+    }
+    FocusRing {
+        show: focus.show-ring;
+        radius: Theme.radius-lg;
+    }
+    Tooltip {
+        text: root.badge.description;
+        active: ta.has-hover;
+    }
+
+    VerticalLayout {
+        padding: Theme.space-12;
+        spacing: Theme.space-8;
+        alignment: center;
+
+        HorizontalLayout {
+            alignment: center;
+            AchievementMedal { badge: root.badge; }
+        }
+        VerticalLayout {
+            spacing: Theme.space-8;
+            Label {
+                text: root.badge.name;
+                style: Theme.body-strong;
+                color: root.badge.unlocked ? Theme.text : Theme.text-2;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+            if root.badge.unlocked: Label {
+                text: root.badge.unlocked-text;
+                style: Theme.caption;
+                color: Theme.text-3;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+            if root.badge.masked: Label {
+                text: "解锁时揭晓";
+                style: Theme.caption;
+                color: Theme.text-3;
+                horizontal-alignment: center;
+            }
+            if !root.badge.unlocked && !root.badge.masked: HorizontalLayout {
+                spacing: Theme.space-8;
+                padding-left: Theme.space-4;
+                padding-right: Theme.space-4;
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    ProgressBar {
+                        value: root.badge.progress;
+                        color: Theme.accent;
+                        track: Theme.surface-2;
+                    }
+                }
+                Label {
+                    text: round(root.badge.progress * 100) + "%";
+                    style: Theme.caption;
+                    color: Theme.text-3;
+                    horizontal-stretch: 0;
+                }
+            }
+        }
+    }
+}

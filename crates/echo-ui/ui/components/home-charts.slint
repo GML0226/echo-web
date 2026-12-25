@@ -1,0 +1,221 @@
+// 主页专用的图表：24 小时时间色带、本周迷你柱状图、应用排行行。
+//
+// 入场动画：页面传入 `grow`（0 → 1，400ms，同页只播放一次），图表按它生长；之后数据变化时各自 400ms 过渡。
+
+import { Theme } from "../theme.slint";
+import { Label } from "basics.slint";
+import { ProgressBar } from "card.slint";
+import { Tooltip } from "tooltip.slint";
+
+import { TimelineTrack, TimelineSegment } from "timeline.slint";
+
+/// 本周的一天。
+export struct HomeWeekDay {
+    label: string,
+    /// 相对本周最大值（0–1）
+    value: float,
+    tip: string,
+    today: bool,
+    future: bool,
+}
+
+/// 最常用应用的一行。
+export struct HomeAppRow {
+    app-id: int,
+    name: string,
+    icon: image,
+    has-icon: bool,
+    initial: string,
+    duration: string,
+    percent: string,
+    share: float,
+}
+
+/// 24 小时时间色带：高 8、全圆角轨道，按应用数据色着色，离开的时段露出轨道；悬停显示应用和时段。
+/// 下方是 5 个刻度（`ticks`，从一天的起点开始每 6 小时一个）。
+export component TimelineBand {
+    in property <[TimelineSegment]> segments;
+    in property <[string]> ticks;
+    in property <float> grow: 1;
+
+    property <length> band-height: 14px;
+    /// 悬停判定区比色带高，细段也好指
+    property <length> hit-pad: 8px;
+
+    VerticalLayout {
+        spacing: Theme.space-4;
+
+        TimelineTrack {
+            height: root.band-height + 2 * root.hit-pad;
+            hit-pad: root.hit-pad;
+            radius: root.band-height / 2;
+            segments: root.segments;
+            grow: root.grow;
+        }
+
+        Rectangle {
+            height: Theme.caption.line-height;
+
+            for tick[i] in root.ticks: Label {
+                property <float> at: root.ticks.length > 1 ? i / (root.ticks.length - 1) : 0;
+                width: self.preferred-width;
+                x: i == 0 ? 0px
+                    : i == root.ticks.length - 1 ? parent.width - self.width
+                    : parent.width * self.at - self.width / 2;
+                y: 0;
+                text: tick;
+                style: Theme.caption;
+                color: Theme.text-3;
+            }
+        }
+    }
+}
+
+/// 本周 7 天迷你柱状图：今天用强调色，其余用 border-strong；柱宽 : 间距 ≈ 3 : 2，顶部圆角 4。
+export component WeekBars {
+    in property <[HomeWeekDay]> days;
+    in property <float> grow: 1;
+
+    min-height: 132px;
+    vertical-stretch: 1;
+
+    HorizontalLayout {
+        spacing: 0;
+
+        for day in root.days: VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: Theme.space-8;
+
+            col := Rectangle {
+                vertical-stretch: 1;
+                min-height: 96px;
+
+                ta := TouchArea { enabled: !day.future; }
+
+                Rectangle {
+                    x: 2px;
+                    width: parent.width - 4px;
+                    border-radius: Theme.radius-sm;
+                    background: ta.has-hover ? Theme.surface-hover : Theme.transparent;
+                    animate background { duration: Theme.dur-micro; easing: Theme.ease; }
+                }
+
+                // 基线
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    background: Theme.border;
+                }
+
+                Rectangle {
+                    property <length> room: col.height - Theme.space-8;
+                    width: min(col.width * 0.6, 32px);
+                    x: (col.width - self.width) / 2;
+                    property <float> fraction: min(1, day.value);
+                    animate fraction { duration: Theme.move-number; easing: Theme.ease; }
+                    height: self.fraction <= 0 ? 0px : max(Theme.radius-xs, self.room * self.fraction * root.grow);
+                    y: col.height - self.height;
+                    border-top-left-radius: Theme.radius-xs;
+                    border-top-right-radius: Theme.radius-xs;
+                    background: day.today ? Theme.accent : Theme.border-strong;
+                }
+
+                Tooltip {
+                    text: day.tip;
+                    active: ta.has-hover;
+                }
+            }
+
+            Label {
+                text: day.label;
+                style: Theme.caption;
+                font-weight: day.today ? Theme.weight-medium : Theme.weight-regular;
+                color: day.today ? Theme.accent-strong : Theme.text-3;
+                horizontal-alignment: center;
+            }
+        }
+    }
+}
+
+/// 应用图标：有图标时显示图标，没有时显示数据色圆角方块 + 首字。
+export component AppIcon {
+    in property <HomeAppRow> app;
+    in property <length> size: 24px;
+
+    width: root.size;
+    height: root.size;
+
+    if root.app.has-icon: Image {
+        width: root.size;
+        height: root.size;
+        source: root.app.icon;
+        image-fit: contain;
+        accessible-role: none;
+    }
+    if !root.app.has-icon: Rectangle {
+        border-radius: Theme.radius-sm;
+        background: Theme.data-color(root.app.app-id);
+        Text {
+            text: root.app.initial;
+            color: Theme.white;
+            font-size: Theme.caption.size;
+            font-weight: Theme.weight-medium;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}
+
+/// 最常用应用的一行：图标、名字、时长 + 占比，下面一条数据色横条。
+export component AppRankRow {
+    in property <HomeAppRow> app;
+    in property <float> grow: 1;
+
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.app.name + "，" + root.app.duration + "，" + root.app.percent;
+
+    HorizontalLayout {
+        spacing: Theme.space-12;
+        alignment: stretch;
+
+        VerticalLayout {
+            alignment: center;
+            AppIcon { app: root.app; size: 24px; }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 6px;
+
+            HorizontalLayout {
+                spacing: Theme.space-8;
+                Label {
+                    text: root.app.name;
+                    style: Theme.body;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                }
+                Label {
+                    text: root.app.duration;
+                    style: Theme.body-strong;
+                    horizontal-stretch: 0;
+                }
+                Label {
+                    text: root.app.percent;
+                    style: Theme.caption;
+                    color: Theme.text-3;
+                    min-width: 32px;
+                    horizontal-alignment: right;
+                    horizontal-stretch: 0;
+                }
+            }
+
+            ProgressBar {
+                value: root.app.share;
+                grow: root.grow;
+                color: Theme.data-color(root.app.app-id);
+            }
+        }
+    }
+}

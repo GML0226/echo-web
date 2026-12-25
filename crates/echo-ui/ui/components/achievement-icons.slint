@@ -1,0 +1,33 @@
+// 成就徽章用的 Lucide 线性图标（assets/icons/，1.75 线宽）。
+//
+// 按序号取：`AchievementIcons.list[i]`。顺序必须和 src/pages/achievement/view.rs 的 `ICONS` 一致。
+
+export global AchievementIcons {
+    out property <[image]> list: [
+        @image-url("../../../../assets/icons/trophy.svg"),               // 0 兜底
+        @image-url("../../../../assets/icons/audio-lines.svg"),          // 1
+        @image-url("../../../../assets/icons/hammer.svg"),               // 2
+        @image-url("../../../../assets/icons/flag.svg"),                 // 3
+        @image-url("../../../../assets/icons/undo-2.svg"),               // 4
+        @image-url("../../../../assets/icons/copy.svg"),                 // 5
+        @image-url("../../../../assets/icons/moon.svg"),                 // 6
+        @image-url("../../../../assets/icons/sunrise.svg"),              // 7
+        @image-url("../../../../assets/icons/hourglass.svg"),            // 8
+        @image-url("../../../../assets/icons/leaf.svg"),                 // 9
+        @image-url("../../../../assets/icons/heart.svg"),                // 10
+        @image-url("../../../../assets/icons/code-xml.svg"),             // 11
+        @image-url("../../../../assets/icons/keyboard.svg"),             // 12
+        @image-url("../../../../assets/icons/route.svg"),                // 13
+        @image-url("../../../../assets/icons/calendar.svg"),             // 14
+        @image-url("../../../../assets/icons/waves.svg"),                // 15
+        @image-url("../../../../assets/icons/mouse-pointer-click.svg"),  // 16
+        @image-url("../../../../assets/icons/save.svg"),                 // 17
+        @image-url("../../../../assets/icons/calendar-check.svg"),       // 18
+        @image-url("../../../../assets/icons/history.svg"),              // 19
+        @image-url("../../../../assets/icons/gift.svg"),                 // 20
+    ];
+
+    public pure function get(i: int) -> image {
+        return i >= 0 && i < root.list.length ? root.list[i] : root.list[0];
+    }
+}

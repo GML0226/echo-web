@@ -1,0 +1,71 @@
+---
+import "../styles/tokens.css";
+import "../styles/base.css";
+import { dicts, type Lang } from "../i18n";
+import { url } from "../lib/site";
+
+interface Props {
+  lang: Lang;
+  title?: string;
+  description?: string;
+  /** 另一种语言的对应路径（不含 base） */
+  altPath?: string;
+}
+const { lang, title, description, altPath } = Astro.props;
+const t = dicts[lang];
+const other: Lang = lang === "zh" ? "en" : "zh";
+const site = Astro.site?.toString().replace(/\/$/, "") ?? "";
+const here = `${site}${url(t.path)}`;
+const there = `${site}${url(altPath ?? dicts[other].path)}`;
+---
+
+<!doctype html>
+<html lang={t.htmlLang} data-lang={lang} data-theme="light" data-accent="apricot">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title ?? t.meta.title}</title>
+    <meta name="description" content={description ?? t.meta.description} />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#191817" media="(prefers-color-scheme: dark)" />
+    <link rel="icon" type="image/svg+xml" href={url("/favicon.svg")} />
+    <link rel="canonical" href={here} />
+    {site && (
+      <>
+        <link rel="alternate" hreflang={t.htmlLang} href={here} />
+        <link rel="alternate" hreflang={dicts[other].htmlLang} href={there} />
+        <link rel="alternate" hreflang="x-default" href={`${site}${url("/")}`} />
+      </>
+    )}
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title ?? t.meta.title} />
+    <meta property="og:description" content={description ?? t.meta.description} />
+    {site && <meta property="og:url" content={here} />}
+    <meta name="twitter:card" content="summary" />
+    <!-- 主题和强调色在首帧之前确定，避免闪烁 -->
+    <script is:inline>
+      (function () {
+        var d = document.documentElement;
+        var pref = "system", accent = "apricot";
+        try {
+          pref = localStorage.getItem("echo-theme") || "system";
+          accent = localStorage.getItem("echo-accent") || "apricot";
+        } catch (e) {}
+        var dark = pref === "dark" || (pref === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+        d.dataset.themePref = pref;
+        d.dataset.theme = dark ? "dark" : "light";
+        d.dataset.accent = accent;
+        // ?still：不加 js 类，入场动画全部跳过（用于无头截图检查）
+        if (!/[?&]still\b/.test(location.search)) d.classList.add("js");
+        else d.style.scrollBehavior = "auto";
+      })();
+    </script>
+  </head>
+  <body>
+    <a class="skip" href="#main">{t.skip}</a>
+    <slot />
+    <script>
+      import "../scripts/site.ts";
+    </script>
+  </body>
+</html>

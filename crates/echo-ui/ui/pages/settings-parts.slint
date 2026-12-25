@@ -1,0 +1,528 @@
+// 设置页专用的小部件：设置行、强调色圆点、统计名单选择器、确认对话框。
+// 只被 pages/settings.slint 使用。
+
+import { Theme } from "../theme.slint";
+import { Label, Icon, Icons, Divider, Button, ButtonKind, Tooltip, FocusRing, KeyboardFocus } from "../components.slint";
+
+/// 可以加入统计名单的应用（来自数据库的 app 表，按最近使用排序）。
+export struct AppChoice {
+    id: int,
+    exe: string,
+    label: string,
+    /// 名字首字（显示在色块里）
+    initial: string,
+    search-key: string,
+}
+
+export global AppPickerData {
+    in property <[AppChoice]> all;
+    in property <string> empty-text;
+    callback load(for-limits: bool);
+    pure callback filter([AppChoice], string, bool) -> [AppChoice];
+}
+
+/// 常驻分类栏。Tab 聚焦后可以通过上下键切换。
+export component SettingsNav {
+    in-out property <int> current;
+    property <[string]> labels: ["外观与通用", "记录", "隐私与数据", "关于 Echo", "开发者"];
+    property <[image]> icons: [Icons.sun, Icons.clock, Icons.eye, Icons.info, Icons.code];
+    accessible-role: tab-list;
+    height: root.labels.length * 44px - 4px;
+
+    VerticalLayout {
+        spacing: Theme.space-4;
+        for label[i] in root.labels: tab := Rectangle {
+            property <bool> selected: i == root.current;
+            accessible-role: AccessibleRole.tab;
+            accessible-label: label;
+            accessible-item-selected: self.selected;
+            accessible-action-default => { root.current = i; }
+            height: 40px;
+            border-radius: Theme.radius-md;
+            background: hit.pressed ? Theme.surface-pressed : tab.selected ? Theme.surface-2
+                : hit.has-hover ? Theme.surface-hover : Theme.transparent;
+            animate background { duration: Theme.dur-micro; }
+            HorizontalLayout {
+                padding-left: Theme.space-12;
+                padding-right: Theme.space-8;
+                spacing: Theme.space-8;
+                cross-axis-alignment: center;
+                Icon {
+                    source: root.icons[i];
+                    size: 18px;
+                    color: tab.selected ? Theme.accent-strong : Theme.text-2;
+                }
+                Label {
+                    text: label;
+                    style: tab.selected ? Theme.body-strong : Theme.body;
+                    color: tab.selected || hit.has-hover ? Theme.text : Theme.text-2;
+                }
+            }
+            hit := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.current = i; }
+            }
+        }
+    }
+    keys := KeyboardFocus {
+        arrow(delta) => {
+            root.current = clamp(root.current + delta, 0, root.labels.length - 1);
+            true
+        }
+    }
+    FocusRing { show: keys.show-ring; radius: Theme.radius-sm; }
+}
+
+/// 用同一幅缩略图展示两种配色，跟随系统时拼接左右两半。
+component MiniWindow inherits Rectangle {
+    in property <bool> dark;
+    property <color> ink: dark ? Theme.canvas-light : Theme.canvas-dark;
+    background: dark ? Theme.canvas-dark : Theme.canvas-light;
+    Rectangle {
+        x: 0;
+        width: 24%;
+        background: root.ink.transparentize(0.94);
+        for i in 3: Rectangle {
+            x: parent.width * 0.20;
+            y: 15px + i * 14px;
+            width: 60%;
+            height: 6px;
+            border-radius: 3px;
+            background: i == 0 ? Theme.accent : root.ink.transparentize(0.83);
+        }
+    }
+    Rectangle {
+        x: parent.width * 0.32;
+        y: 14px;
+        height: 6px;
+        width: 30%;
+        border-radius: 3px;
+        background: root.ink.transparentize(0.3);
+    }
+    HorizontalLayout {
+        x: parent.width * 0.32;
+        y: 28px;
+        height: parent.height - 40px;
+        width: 60%;
+        spacing: 5px;
+        for level[i] in [0.42, 0.68, 0.55, 0.87, 0.7, 1.0, 0.61]: Rectangle {
+            Rectangle {
+                height: parent.height * level;
+                y: parent.height - self.height;
+                border-radius: 3px;
+                background: i == 5 ? Theme.accent : Theme.accent.transparentize(0.62);
+            }
+        }
+    }
+}
+
+export component ThemeChoice {
+    in property <string> title;
+    in property <int> mode;
+    in property <bool> selected;
+    callback choose();
+
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    height: 122px;
+    accessible-role: radio-button;
+    accessible-label: root.title;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.choose(); }
+
+    Rectangle {
+        y: hit.pressed ? 2px : 0px;
+        height: 86px;
+        border-radius: Theme.radius-md;
+        border-width: 2px;
+        border-color: root.selected ? Theme.accent : hit.has-hover ? Theme.border-strong : Theme.border;
+        background: root.selected ? Theme.accent-soft : Theme.surface-2;
+        animate border-color, background { duration: Theme.dur-micro; }
+        animate y { duration: Theme.move-fast; easing: Theme.ease; }
+        frame := Rectangle {
+            x: 8px;
+            y: 8px;
+            width: parent.width - 16px;
+            height: parent.height - 16px;
+            clip: true;
+            border-radius: Theme.radius-sm;
+            MiniWindow { dark: root.mode == 1; }
+            if root.mode == 2: Rectangle {
+                x: parent.width * 0.50;
+                width: 50%;
+                clip: true;
+                MiniWindow { x: -parent.width; width: frame.width; dark: true; }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        y: 92px;
+        height: 30px;
+        alignment: center;
+        cross-axis-alignment: center;
+        spacing: Theme.space-8;
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            background: root.selected ? Theme.accent : Theme.transparent;
+            border-width: 1px;
+            border-color: root.selected ? Theme.accent : Theme.border-strong;
+            if root.selected: Icon { source: Icons.check; size: 12px; color: Theme.on-accent; }
+        }
+        Label {
+            text: root.title;
+            style: Theme.body-strong;
+            color: root.selected ? Theme.text : Theme.text-2;
+        }
+    }
+    hit := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.choose(); }
+    }
+    keys := KeyboardFocus { activated => { root.choose(); } }
+    FocusRing { show: keys.show-ring; }
+}
+
+/// 设置行：左边标题 + 说明，右边放控件（子元素）。最小行高 64。
+export component SettingRow {
+    in property <string> title;
+    in property <string> description;
+    in property <bool> description-danger;
+
+    min-height: 64px;
+
+    HorizontalLayout {
+        spacing: Theme.space-16;
+        padding-top: Theme.space-8;
+        padding-bottom: Theme.space-8;
+        cross-axis-alignment: center;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Label { text: root.title; style: Theme.body-strong; }
+            if root.description != "": Label {
+                text: root.description;
+                style: Theme.caption;
+                color: root.description-danger ? Theme.danger : Theme.text-2;
+                wrap: word-wrap;
+            }
+        }
+        @children
+    }
+}
+
+export component AccentSwatch {
+    in property <int> index;
+    in property <string> name;
+    in property <bool> selected;
+    callback clicked();
+
+    property <color> fill: Theme.dark ? Theme.accent-presets[root.index].accent-dark : Theme.accent-presets[root.index].accent;
+
+    width: 32px;
+    height: 32px;
+
+    accessible-role: radio-button;
+    accessible-label: root.name;
+    accessible-checked: root.selected;
+    accessible-checkable: true;
+    accessible-action-default => { root.clicked(); }
+
+    // 外环（选中时）
+    Rectangle {
+        border-radius: self.height / 2;
+        border-width: root.selected ? 2px : 0px;
+        border-color: root.fill;
+    }
+
+    Rectangle {
+        x: ta.pressed ? 5px : root.selected ? 4px : ta.has-hover ? 0px : 2px;
+        y: self.x;
+        width: parent.width - 2 * self.x;
+        height: self.width;
+        border-radius: self.height / 2;
+        background: root.fill;
+        animate x { duration: Theme.move-fast; easing: Theme.ease; }
+
+        if root.selected: Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            source: Icons.check;
+            size: 14px;
+            color: Theme.accent-presets[root.index].on-accent;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    focus := KeyboardFocus {
+        activated => { root.clicked(); }
+    }
+    FocusRing { show: focus.show-ring; radius: root.height / 2; }
+    Tooltip { text: root.name; active: ta.has-hover; }
+}
+
+/// 应用名首字的小方块（颜色与图表里同一应用一致）。
+export component AppBadge {
+    in property <int> app-id;
+    in property <string> label;
+
+    width: 24px;
+    height: 24px;
+
+    Rectangle {
+        border-radius: Theme.radius-sm;
+        background: Theme.data-color(root.app-id);
+    }
+    Label {
+        horizontal-alignment: center;
+        text: root.label;
+        style: Theme.caption;
+        font-weight: Theme.weight-semibold;
+        color: Theme.white;
+    }
+}
+
+/// 统计名单和添加额度共用。先显示搜索框，等待期间输入的搜索词也会用于新结果。
+export component AppPicker {
+    in property <bool> for-limits;
+    callback picked(exe: string);
+
+    property <length> menu-width: 320px;
+    property <length> list-height: 280px;
+    property <length> shadow-room: 16px;
+
+    width: add.preferred-width;
+    height: Theme.control-height;
+
+    public function open() {
+        AppPickerData.load(root.for-limits);
+        popup.show();
+    }
+
+    add := Button {
+        text: "添加";
+        icon: Icons.plus;
+        clicked => { root.open(); }
+    }
+
+    popup := PopupWindow {
+        x: root.width - root.menu-width - root.shadow-room;
+        y: root.height + Theme.space-4 - root.shadow-room;
+        width: root.menu-width + 2 * root.shadow-room;
+        height: Theme.control-height + root.list-height + 3 * Theme.space-8 + 1px + 2 * root.shadow-room;
+        close-policy: close-on-click-outside;
+
+        Rectangle {
+            x: root.shadow-room;
+            y: root.shadow-room;
+            width: parent.width - 2 * root.shadow-room;
+            height: parent.height - 2 * root.shadow-room;
+            border-radius: Theme.radius-md;
+            border-width: 1px;
+            border-color: Theme.border;
+            background: Theme.surface;
+            drop-shadow-offset-x: Theme.shadow-pop.x;
+            drop-shadow-offset-y: Theme.shadow-pop.y;
+            drop-shadow-blur: Theme.shadow-pop.blur;
+            drop-shadow-color: Theme.shadow-pop.color;
+
+            VerticalLayout {
+                padding: Theme.space-8;
+                spacing: Theme.space-8;
+
+                // 搜索框
+                Rectangle {
+                    height: Theme.control-height;
+                    border-radius: Theme.radius-sm;
+                    border-width: 1px;
+                    border-color: search.has-focus ? Theme.accent : Theme.border-strong;
+                    background: Theme.surface-2;
+
+                    HorizontalLayout {
+                        padding-left: Theme.space-8;
+                        padding-right: Theme.space-8;
+                        spacing: Theme.space-8;
+                        Icon {
+                            y: (parent.height - self.height) / 2;
+                            source: Icons.search;
+                            size: Theme.icon-size-sm;
+                            color: Theme.text-3;
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            search := TextInput {
+                                width: 100%;
+                                height: 100%;
+                                single-line: true;
+                                vertical-alignment: center;
+                                font-size: Theme.body.size;
+                                color: Theme.text;
+                                selection-background-color: Theme.accent-soft;
+                                selection-foreground-color: Theme.text;
+                                accessible-label: "搜索应用";
+                                edited => { list.content-y = 0; }
+                                init => { self.focus(); }
+                            }
+                            if search.text == "": Label {
+                                width: 100%;
+                                text: root.for-limits ? "搜索应用" : "搜索应用或输入文件名，如 Code.exe";
+                                color: Theme.text-3;
+                            }
+                        }
+                    }
+                }
+
+                Divider { }
+
+                // 固定行高，只实例化可见行和边缘行。结果变短时列表从顶部开始。
+                list := Flickable {
+                    property <[AppChoice]> items: AppPickerData.filter(AppPickerData.all, search.text, !root.for-limits);
+                    property <length> row-height: 40px;
+                    property <int> first: max(0, floor(-self.content-y / self.row-height));
+                    height: root.list-height;
+                    content-width: self.width;
+                    content-height: max(self.height, self.items.length * self.row-height);
+                    for i in min(list.items.length, ceil(list.height / list.row-height) + 1): row := Rectangle {
+                        property <int> index: list.first + i;
+                        property <AppChoice> app: list.items[min(self.index, list.items.length - 1)];
+                        visible: self.index < list.items.length;
+                        y: self.index * list.row-height;
+                        width: list.width;
+                        height: list.row-height;
+                        border-radius: Theme.radius-sm;
+                        background: row-ta.has-hover ? Theme.surface-hover : Theme.transparent;
+                        accessible-role: list-item;
+                        accessible-label: row.app.label;
+
+                        HorizontalLayout {
+                            padding-left: Theme.space-8;
+                            padding-right: Theme.space-8;
+                            spacing: Theme.space-12;
+                            AppBadge {
+                                y: (parent.height - self.height) / 2;
+                                app-id: row.app.id;
+                                label: row.app.initial;
+                            }
+                            Label {
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                                text: row.app.label;
+                            }
+                            Label {
+                                horizontal-stretch: 0;
+                                max-width: 120px;
+                                overflow: elide;
+                                text: row.app.exe;
+                                style: Theme.caption;
+                                color: Theme.text-3;
+                            }
+                        }
+                        row-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.picked(row.app.exe);
+                                popup.close();
+                            }
+                        }
+                    }
+                    if list.items.length == 0: Label {
+                        width: list.width;
+                        height: 64px;
+                        horizontal-alignment: center;
+                        text: AppPickerData.empty-text;
+                        style: Theme.caption;
+                        color: Theme.text-3;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 模态确认对话框：铺满父元素的遮罩 + 居中卡片（radius-xl + shadow-pop）。
+/// 点遮罩或按 Esc 取消；`busy` 时按钮禁用。
+export component ConfirmDialog {
+    in property <string> title;
+    in property <string> message;
+    in property <string> confirm-text: "确定";
+    in property <bool> busy;
+    callback confirmed();
+    callback cancelled();
+
+    // 遮罩：吞掉所有点击
+    Rectangle {
+        background: Theme.dark ? Theme.bg.transparentize(0.3) : Theme.text.transparentize(0.72);
+        TouchArea {
+            clicked => {
+                if (!root.busy) { root.cancelled(); }
+            }
+        }
+    }
+
+    keys := FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if (event.text == Key.Escape && !root.busy) {
+                root.cancelled();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    card := Rectangle {
+        width: min(400px, root.width - 2 * Theme.space-24);
+        height: content.preferred-height;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        border-radius: Theme.radius-xl;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.surface;
+        drop-shadow-offset-x: Theme.shadow-pop.x;
+        drop-shadow-offset-y: Theme.shadow-pop.y;
+        drop-shadow-blur: Theme.shadow-pop.blur;
+        drop-shadow-color: Theme.shadow-pop.color;
+        accessible-role: groupbox;
+        accessible-label: root.title;
+
+        // 卡片本身吞掉点击，避免点到遮罩
+        TouchArea { }
+
+        content := VerticalLayout {
+            padding: Theme.space-24;
+            spacing: Theme.space-8;
+
+            Label { text: root.title; style: Theme.heading; }
+            Label {
+                text: root.message;
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                padding-top: Theme.space-16;
+                spacing: Theme.space-8;
+                alignment: end;
+                Button {
+                    text: "取消";
+                    enabled: !root.busy;
+                    clicked => { root.cancelled(); }
+                }
+                Button {
+                    text: root.confirm-text;
+                    kind: ButtonKind.danger;
+                    enabled: !root.busy;
+                    clicked => { root.confirmed(); }
+                }
+            }
+        }
+    }
+}

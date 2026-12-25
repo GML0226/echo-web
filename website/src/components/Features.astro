@@ -1,0 +1,238 @@
+---
+import Icon from "./Icon.astro";
+import ScreenDemo from "./ScreenDemo.astro";
+import KeyboardDemo from "./KeyboardDemo.astro";
+import RitualDemo from "./RitualDemo.astro";
+import ReportsDemo from "./ReportsDemo.astro";
+import LookDemo from "./LookDemo.astro";
+import { dicts, type Lang } from "../i18n";
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const t = dicts[lang];
+const f = t.features;
+const icons = ["monitor", "keyboard", "bell", "trophy", "palette"];
+const ids = ["screen", "keyboard", "rituals", "reports", "look"];
+---
+
+<section class="section features" id="features" aria-labelledby="features-title">
+  <div class="wrap">
+    <header class="head">
+      <p class="eyebrow reveal"><span class="eyebrow-icon"><Icon name="waves" /></span>{f.eyebrow}</p>
+      <h2 id="features-title" class="h2 reveal">{f.title}</h2>
+    </header>
+
+    <div class="layout">
+      <nav class="toc" aria-label={f.eyebrow} data-toc>
+        <ol>
+          {
+            f.toc.map((label, i) => (
+              <li>
+                <a href={`#f-${ids[i]}`} data-toc-link={`f-${ids[i]}`}>
+                  <span class="toc-num num">{String(i + 1).padStart(2, "0")}</span>
+                  <Icon name={icons[i]!} size={16} />
+                  <span>{label}</span>
+                </a>
+              </li>
+            ))
+          }
+        </ol>
+      </nav>
+
+      <div class="chapters">
+        <article class="chapter" id="f-screen" data-chapter>
+          <p class="ch-label reveal"><span class="num">01</span>{f.toc[0]}</p>
+          <h3 class="h3 reveal">{f.screen.title}</h3>
+          <p class="ch-body reveal">{f.screen.body}</p>
+          <ul class="points reveal">
+            {
+              f.screen.points.map((p) => (
+                <li>
+                  <Icon name="check" size={16} />
+                  {p}
+                </li>
+              ))
+            }
+          </ul>
+          <ScreenDemo lang={lang} />
+        </article>
+
+        <article class="chapter" id="f-keyboard" data-chapter>
+          <p class="ch-label reveal"><span class="num">02</span>{f.toc[1]}</p>
+          <h3 class="h3 reveal">{f.keyboard.title}</h3>
+          <p class="ch-body reveal">{f.keyboard.body}</p>
+          <KeyboardDemo lang={lang} />
+        </article>
+
+        <article class="chapter" id="f-rituals" data-chapter>
+          <p class="ch-label reveal"><span class="num">03</span>{f.toc[2]}</p>
+          <h3 class="h3 reveal">{f.rituals.title}</h3>
+          <p class="ch-body reveal">{f.rituals.body}</p>
+          <RitualDemo lang={lang} />
+        </article>
+
+        <article class="chapter" id="f-reports" data-chapter>
+          <p class="ch-label reveal"><span class="num">04</span>{f.toc[3]}</p>
+          <h3 class="h3 reveal">{f.reports.title}</h3>
+          <p class="ch-body reveal">{f.reports.body}</p>
+          <ReportsDemo lang={lang} />
+        </article>
+
+        <article class="chapter" id="f-look" data-chapter>
+          <p class="ch-label reveal"><span class="num">05</span>{f.toc[4]}</p>
+          <h3 class="h3 reveal">{f.look.title}</h3>
+          <p class="ch-body reveal">{f.look.body}</p>
+          <LookDemo lang={lang} />
+        </article>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+  // 目录高亮：当前读到的章节（Notion 式的页内目录）
+  const links = new Map<string, HTMLElement>();
+  document.querySelectorAll<HTMLElement>("[data-toc-link]").forEach((a) => links.set(a.dataset.tocLink!, a));
+  const visible = new Map<string, number>();
+  const io = new IntersectionObserver(
+    (entries) => {
+      for (const e of entries) visible.set(e.target.id, e.isIntersecting ? e.intersectionRatio : 0);
+      let best = "";
+      let ratio = 0;
+      for (const [id, r] of visible) if (r > ratio) [best, ratio] = [id, r];
+      if (!best) return;
+      links.forEach((a, id) => a.toggleAttribute("aria-current", id === best));
+    },
+    { threshold: [0, 0.1, 0.25, 0.5, 0.75], rootMargin: "-20% 0px -40% 0px" },
+  );
+  document.querySelectorAll("[data-chapter]").forEach((c) => io.observe(c));
+</script>
+
+<style>
+  .features {
+    padding-bottom: 24px;
+  }
+  .head {
+    max-width: 760px;
+  }
+  .layout {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    gap: 64px;
+    margin-top: 72px;
+  }
+  .toc {
+    position: sticky;
+    top: 104px;
+    align-self: start;
+  }
+  .toc ol {
+    display: grid;
+    gap: 2px;
+    border-left: 1px solid var(--border);
+  }
+  .toc a {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px 9px 16px;
+    margin-left: -1px;
+    border-left: 2px solid transparent;
+    border-radius: 0 var(--r-md) var(--r-md) 0;
+    font-size: 14px;
+    color: var(--text-2);
+    transition:
+      color var(--dur-micro) var(--ease),
+      background-color var(--dur-micro) var(--ease),
+      border-color var(--dur-state) var(--ease);
+  }
+  .toc a:hover {
+    color: var(--text);
+    background: var(--surface-hover);
+  }
+  .toc a[aria-current] {
+    color: var(--text);
+    font-weight: 600;
+    border-left-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .toc a[aria-current] :global(.icon) {
+    color: var(--accent-strong);
+  }
+  .toc-num {
+    font-size: 11px;
+    color: var(--text-3);
+    width: 16px;
+  }
+
+  .chapters {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 140px;
+  }
+  .chapter {
+    scroll-margin-top: 96px;
+  }
+  .ch-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--accent-strong);
+  }
+  .ch-label .num {
+    display: grid;
+    place-items: center;
+    height: 22px;
+    padding: 0 7px;
+    border-radius: var(--r-sm);
+    background: var(--accent-soft);
+    font-size: 12px;
+  }
+  .chapter .h3 {
+    margin-top: 14px;
+    max-width: 680px;
+  }
+  .ch-body {
+    margin-top: 14px;
+    max-width: 640px;
+    font-size: 17px;
+    line-height: 1.75;
+    color: var(--text-2);
+  }
+  .points {
+    display: grid;
+    gap: 8px;
+    margin-top: 20px;
+    font-size: 15px;
+    color: var(--text);
+  }
+  .points li {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+  }
+  .points :global(.icon) {
+    margin-top: 4px;
+    flex: none;
+    color: var(--success);
+  }
+
+  @media (max-width: 1024px) {
+    .layout {
+      grid-template-columns: 1fr;
+      gap: 0;
+      margin-top: 48px;
+    }
+    .toc {
+      display: none;
+    }
+    .chapters {
+      gap: 112px;
+    }
+  }
+</style>

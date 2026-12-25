@@ -1,0 +1,63 @@
+// 网站统计页的数据与回调（Rust：`ui.global::<WebData>()`，见 src/pages/web.rs）。
+
+/// 网站排行的一行。
+export struct WebSiteRow {
+    domain: string,
+    duration: string,
+    share: float,
+    pages: int,
+}
+
+/// 页面明细的一行。
+export struct WebPageRow {
+    title: string,
+    url-line: string,
+    duration: string,
+    last-seen: string,
+}
+
+/// 时间分布柱。
+export struct WebBar {
+    value: float,
+    label: string,
+    tip: string,
+    show-label: bool,
+}
+
+/// 汇总区的小数字。
+export struct WebStat {
+    label: string,
+    value: string,
+    sub: string,
+}
+
+export global WebData {
+    /// 首次查询前为 true
+    in-out property <bool> loading: true;
+    in-out property <bool> has-data;
+    /// 配置里是否启用了网站统计（关闭后仍可查看已有记录）
+    in-out property <bool> enabled;
+    /// 0 = 今天，1 = 本周，2 = 本月
+    in-out property <int> period: 1;
+    in-out property <string> range-label;
+
+    // 汇总
+    in-out property <string> total-caption;
+    in-out property <int> total-hours;
+    in-out property <int> total-minutes;
+    in-out property <bool> subminute;
+    in-out property <string> total-detail;
+    in-out property <WebStat> stat-a;
+    in-out property <WebStat> stat-b;
+
+    // 网站 / 页面 / 趋势
+    in-out property <[WebSiteRow]> sites;
+    in-out property <string> sites-note;
+    in-out property <[WebPageRow]> pages;
+    in-out property <[WebBar]> series;
+    in-out property <string> series-caption;
+
+    in-out property <string> privacy-note: "只保存域名、去掉查询参数和 # 片段的地址、可选标题与时长；数据只在本机，不读取页面内容、输入、密码或 Cookie。";
+
+    callback select-period(index: int);
+}

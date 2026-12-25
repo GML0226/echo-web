@@ -1,0 +1,201 @@
+// 成就墙（PRODUCT 2.6）：主页的二级页面（从主页底部入口进入，左上角返回主页）。
+//
+// 自上而下：返回 → 标题（已解锁 x / y）→ 选中成就的详情 → 按类型分组（累计 / 时刻 / 习惯 / 隐藏）的徽章网格。
+// 悬停徽章显示条件，点击选中后在详情里看名称、条件、进度或解锁时间。
+// 另外导出 `AchievementCelebration`：界面启动时有待庆祝的成就就在整个窗口上弹出庆祝卡片。
+// 数据在 `AchievementData`，Rust 侧见 src/pages/achievement.rs。
+
+import { Theme } from "../theme.slint";
+import { Page, Router } from "../router.slint";
+import { ScrollView, PageHeader, EmptyState, Card, Label, ProgressBar, BoboPose } from "../components.slint";
+import { AchievementBadgeData, AchievementGroupData, AchievementMedal, AchievementTile } from "../components/achievement-badge.slint";
+import { CelebrateCard } from "../components/celebrate-card.slint";
+
+export { AchievementBadgeData, AchievementGroupData }
+
+export global AchievementData {
+    /// 第一次查询回来之前为 true
+    in-out property <bool> loading: true;
+    /// 有没有数据库（daemon 还没运行过时没有）
+    in-out property <bool> has-data;
+    in-out property <int> unlocked-count;
+    in-out property <int> total-count;
+    in-out property <[AchievementGroupData]> groups;
+    /// 当前选中的成就（详情区）
+    in-out property <string> selected-id;
+    in-out property <AchievementBadgeData> selected;
+
+    // ---- 庆祝卡片
+    in-out property <bool> celebrate-visible;
+    in-out property <string> celebrate-name;
+    in-out property <string> celebrate-description;
+    in-out property <string> celebrate-counter;
+    in-out property <int> celebrate-serial;
+    /// 「收下啦」：Rust 换下一张，全部看完后清空待庆祝列表
+    callback celebrate-accept();
+
+    callback select(id: string);
+}
+
+/// 选中成就的详情：大徽章 + 名称 + 条件 + 进度 / 解锁时间。
+component DetailCard inherits Card {
+    in property <AchievementBadgeData> badge;
+
+    compact: true;
+
+    HorizontalLayout {
+        spacing: Theme.space-20;
+
+        VerticalLayout {
+            alignment: center;
+            AchievementMedal {
+                badge: root.badge;
+                size: 72px;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: Theme.space-4;
+
+            Label {
+                text: root.badge.name;
+                style: Theme.heading;
+                overflow: elide;
+            }
+            Label {
+                text: root.badge.description;
+                style: Theme.body;
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
+            if root.badge.unlocked: Label {
+                text: root.badge.unlocked-text;
+                style: Theme.caption;
+                color: Theme.accent-strong;
+            }
+            if !root.badge.unlocked && !root.badge.masked: HorizontalLayout {
+                padding-top: Theme.space-4;
+                spacing: Theme.space-12;
+                VerticalLayout {
+                    alignment: center;
+                    max-width: 320px;
+                    horizontal-stretch: 1;
+                    ProgressBar { value: root.badge.progress; }
+                }
+                Label {
+                    text: root.badge.progress-text;
+                    style: Theme.caption;
+                    color: Theme.text-2;
+                    horizontal-stretch: 0;
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+        }
+    }
+}
+
+/// 一组徽章：组名 + 已解锁数 + 自动换行的网格。
+component BadgeGroup {
+    in property <AchievementGroupData> group;
+
+    VerticalLayout {
+        spacing: Theme.space-12;
+
+        HorizontalLayout {
+            spacing: Theme.space-8;
+            alignment: start;
+            Label { text: root.group.title; style: Theme.heading; }
+            VerticalLayout {
+                alignment: center;
+                Label {
+                    text: root.group.caption;
+                    style: Theme.caption;
+                    color: Theme.text-2;
+                }
+            }
+        }
+
+        grid := Rectangle {
+            property <length> gap: Theme.space-12;
+            property <length> min-tile: 156px;
+            property <int> cols: max(2, floor((self.width + self.gap) / (self.min-tile + self.gap)));
+            property <length> tile-w: (self.width - (self.cols - 1) * self.gap) / self.cols;
+            property <length> tile-h: 148px;
+            property <int> rows: ceil(root.group.items.length / self.cols);
+            height: self.rows * self.tile-h + max(0, self.rows - 1) * self.gap;
+
+            for item[i] in root.group.items: AchievementTile {
+                x: mod(i, grid.cols) * (grid.tile-w + grid.gap);
+                y: floor(i / grid.cols) * (grid.tile-h + grid.gap);
+                width: grid.tile-w;
+                height: grid.tile-h;
+                badge: item;
+                selected: item.id == AchievementData.selected-id;
+                clicked => { AchievementData.select(item.id); }
+            }
+        }
+    }
+}
+
+export component AchievementPage {
+    in property <bool> active;
+
+    changed active => {
+        if (root.active) { keys.focus(); }
+    }
+
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) { Router.go(Page.home); return accept; }
+            reject
+        }
+
+        ScrollView {
+            spacing: Theme.space-24;
+
+            PageHeader {
+                back-label: "主页";
+                back => { Router.go(Page.home); }
+                title: "成就";
+                subtitle: AchievementData.has-data
+                    ? "已解锁 " + AchievementData.unlocked-count + " / " + AchievementData.total-count
+                    : "";
+                if AchievementData.total-count > 0: VerticalLayout {
+                    width: 168px;
+                    alignment: center;
+                    ProgressBar { value: AchievementData.unlocked-count / AchievementData.total-count; }
+                }
+            }
+
+            if !AchievementData.loading && !AchievementData.has-data: EmptyState {
+                title: "还没有成就";
+                message: "后台记录运行一阵子后，我会把你们一起走过的路记成徽章";
+                animate: root.active;
+            }
+
+            if AchievementData.has-data && AchievementData.selected-id != "": DetailCard {
+                badge: AchievementData.selected;
+            }
+
+            if AchievementData.has-data: VerticalLayout {
+                spacing: Theme.space-32;
+                for group in AchievementData.groups: BadgeGroup { group: group; }
+            }
+        }
+    }
+}
+
+/// 庆祝卡片的挂载点：放在主窗口最上层（覆盖侧边栏和标题栏之下的全部内容）。
+export component AchievementCelebration {
+    if AchievementData.celebrate-visible: CelebrateCard {
+        width: root.width;
+        height: root.height;
+        name: AchievementData.celebrate-name;
+        description: AchievementData.celebrate-description;
+        counter: AchievementData.celebrate-counter;
+        serial: AchievementData.celebrate-serial;
+        accepted => { AchievementData.celebrate-accept(); }
+    }
+}

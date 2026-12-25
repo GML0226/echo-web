@@ -1,0 +1,21 @@
+// 页面路由。Rust 侧通过 `AppCtx::on_page_shown` 订阅页面切换（src/app.rs）。
+
+import { TooltipState } from "components/tooltip.slint";
+
+/// `report` 是二级页面（周报 / 月报 / 年度回响），侧边栏高亮它的来源页（`ReportData.back-page`）。
+/// `achievements`（成就墙）是主页的二级页面。
+export enum Page { home, screen, web, keyboard, notifications, settings, report, achievements }
+
+export global Router {
+    in-out property <Page> current: Page.home;
+    /// 切换完成后触发（Rust 用来刷新对应页面的数据）
+    callback navigated(page: Page);
+
+    public function go(page: Page) {
+        TooltipState.shown = false;
+        if (current != page) {
+            current = page;
+            navigated(page);
+        }
+    }
+}

@@ -1,0 +1,274 @@
+// Echo 主窗口：侧边栏 + 标题栏 + 页面路由（DESIGN.md 5）。
+//
+// 新页面的约定见 crates/echo-ui/README.md：每个页面 `pages/<page>.slint` 导出 `<Page>Page` 组件和
+// `<Page>Data` 全局；在这里 import 并 export `<Page>Data`，Rust 才能访问。
+
+import { Theme, Layout } from "theme.slint";
+import { Page, Router } from "router.slint";
+import { NavItem, NavMotion, TitleBar, Chrome, Icons, TooltipLayer, TooltipState, Divider, VDivider } from "components.slint";
+import { HomePage, HomeData } from "pages/home.slint";
+import { ScreenPage, ScreenData } from "pages/screen.slint";
+import { WebPage, WebData } from "pages/web.slint";
+import { KeyboardPage, KeyboardData } from "pages/keyboard.slint";
+import { NotificationsPage, NotificationsData } from "pages/notifications.slint";
+import { SettingsPage, SettingsData } from "pages/settings.slint";
+import { ReportPage, ReportData, ReportRenderWindow, ReportLongRenderWindow } from "pages/report.slint";
+import { AchievementPage, AchievementData, AchievementCelebration } from "pages/achievement.slint";
+import { DeveloperData } from "pages/developer.slint";
+import { CelebrateCard } from "components/celebrate-card.slint";
+import { BirthdayData } from "components/celebrate-birthday.slint";
+export { AppPickerData, AppChoice } from "pages/settings-parts.slint";
+export { Timeline, TimelineSegment } from "components/timeline.slint";
+
+export { Theme, DeveloperData, Layout, Page, Router, Chrome, TooltipState }
+export { HomeData, ScreenData, WebData, KeyboardData, NotificationsData, SettingsData }
+// 报告页的数据；ReportRenderWindow 给 `--render-report` 子进程离屏出图用
+export { ReportData, ReportRenderWindow, ReportLongRenderWindow }
+// 成就墙 / 庆祝卡片；设置页的生日（节日彩蛋）
+export { AchievementData, BirthdayData }
+// 仪式卡片小窗（`--card` 子进程）
+export { CardWindow } from "card/card.slint";
+
+/// 固定图标栏，页面名称和快捷键在悬停时显示。
+component Sidebar inherits Rectangle {
+    background: Theme.bg-sidebar;
+    width: Theme.sidebar-width;
+
+    /// 当前页对应的导航项：0–4 上方五项，5 设置，-1 没有（不会出现，兜底）
+    property <int> selected: Router.current == Page.home || Router.current == Page.achievements
+        || (Router.current == Page.report && ReportData.back-page == Page.home) ? 0
+        : Router.current == Page.screen || (Router.current == Page.report && ReportData.back-page == Page.screen) ? 1
+        : Router.current == Page.web ? 2
+        : Router.current == Page.keyboard ? 3
+        : Router.current == Page.notifications ? 4
+        : Router.current == Page.settings ? 5
+        : -1;
+
+    // 选中底色是一块共享的指示块，换页时从上一项滑到新的一项（系统关闭动画效果时直接跳过去）。
+    indicator := Rectangle {
+        x: Theme.space-8;
+        width: root.width - 2 * Theme.space-8;
+        height: Theme.nav-item-height;
+        y: root.selected == 5 ? settings-item.y
+            : group.y + max(0, root.selected) * (Theme.nav-item-height + Theme.space-4);
+        visible: root.selected >= 0;
+        border-radius: Theme.radius-md;
+        background: Theme.accent-soft;
+        animate y { duration: Theme.move-page; easing: Theme.ease; }
+    }
+
+    VerticalLayout {
+        padding-left: Theme.space-8;
+        padding-right: Theme.space-8;
+        padding-bottom: Theme.space-8;
+        spacing: 0;
+
+        Rectangle { height: Theme.space-16; }
+
+        group := VerticalLayout {
+            spacing: Theme.space-4;
+            NavItem {
+                icon: Icons.house;
+                motion: NavMotion.hop;
+                text: "主页";
+                shortcut: "Ctrl+1";
+                selected: root.selected == 0;
+                clicked => { Router.go(Page.home); }
+            }
+            NavItem {
+                icon: Icons.monitor;
+                motion: NavMotion.tilt;
+                text: "屏幕使用";
+                shortcut: "Ctrl+2";
+                selected: root.selected == 1;
+                clicked => { Router.go(Page.screen); }
+            }
+            NavItem {
+                icon: Icons.globe;
+                motion: NavMotion.none;
+                text: "网站";
+                shortcut: "Ctrl+5";
+                selected: root.selected == 2;
+                clicked => { Router.go(Page.web); }
+            }
+            NavItem {
+                icon: Icons.keyboard;
+                motion: NavMotion.press;
+                text: "键盘统计";
+                shortcut: "Ctrl+3";
+                selected: root.selected == 3;
+                clicked => { Router.go(Page.keyboard); }
+            }
+            NavItem {
+                icon: Icons.bell;
+                motion: NavMotion.ring;
+                text: "通知管理";
+                shortcut: "Ctrl+4";
+                selected: root.selected == 4;
+                clicked => { Router.go(Page.notifications); }
+            }
+        }
+
+        Rectangle { vertical-stretch: 1; }
+
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            Divider { }
+        }
+        Rectangle { height: Theme.space-8; }
+
+        settings-item := NavItem {
+            icon: Icons.settings;
+            motion: NavMotion.spin;
+            text: "设置";
+            shortcut: "Ctrl+,";
+            selected: root.selected == 5;
+            clicked => { Router.go(Page.settings); }
+        }
+    }
+}
+
+/// 页面容器：切到它时淡入并上移 8px（系统关闭动画效果时只淡入），离开时立即隐藏。
+component PageHost {
+    in property <bool> active;
+    width: 100%;
+    height: 100%;
+
+    // 页面背景是纯色。在内容上淡出同色遮片，避免 opacity 对整页做离屏合成。
+    property <float> progress: 0;
+    // 位移放在可见性裁剪之外。隐藏时仍会把进度重置为 0，下次返回才能重新淡入。
+    y: (1 - root.progress) * Theme.page-shift;
+    Rectangle {
+        width: root.width;
+        height: root.height;
+        visible: root.active;
+
+        @children
+
+        Rectangle {
+            visible: root.progress < 1;
+            background: Theme.bg.with-alpha(1 - root.progress);
+        }
+    }
+
+    states [
+        shown when root.active: {
+            root.progress: 1;
+            in {
+                animate root.progress { duration: Theme.dur-page; easing: Theme.ease; }
+            }
+        }
+    ]
+}
+
+export component AppWindow inherits Window {
+    title: "Echo";
+    background: Theme.bg;
+    default-font-family: Theme.font-family;
+    default-font-size: Theme.body.size;
+    default-font-weight: Theme.weight-regular;
+    min-width: 960px;
+    min-height: 640px;
+    preferred-width: 1200px;
+    preferred-height: 780px;
+
+    init => {
+        Layout.window-width = self.width;
+        Layout.window-height = self.height;
+    }
+    changed width => { Layout.window-width = self.width; }
+    changed height => { Layout.window-height = self.height; }
+    changed active => {
+        // 窗口失去焦点时收起 tooltip
+        if (!self.active) { TooltipState.shown = false; }
+    }
+
+    property <bool> active: Chrome.active;
+
+    forward-focus: shortcuts;
+
+    shortcuts := FocusScope {
+        // capture：无论焦点在哪个控件上都先经过这里
+        capture-key-pressed(event) => {
+            if (event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift && !event.modifiers.meta) {
+                if (event.text == "1") { Router.go(Page.home); return accept; }
+                if (event.text == "2") { Router.go(Page.screen); return accept; }
+                if (event.text == "3") { Router.go(Page.keyboard); return accept; }
+                if (event.text == "4") { Router.go(Page.notifications); return accept; }
+                if (event.text == "5") { Router.go(Page.web); return accept; }
+                if (event.text == ",") { Router.go(Page.settings); return accept; }
+            }
+            if (event.text == Key.Escape) {
+                TooltipState.shown = false;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            spacing: 0;
+            TitleBar {
+                detail: DeveloperData.show-size ? DeveloperData.dimensions : "";
+            }
+
+            HorizontalLayout {
+                vertical-stretch: 1;
+                spacing: 0;
+                Sidebar { }
+                VDivider { }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    clip: true;
+
+                    PageHost {
+                        active: Router.current == Page.home;
+                        HomePage { width: 100%; height: 100%; active: Router.current == Page.home; }
+                    }
+                    PageHost {
+                        active: Router.current == Page.screen;
+                        ScreenPage { width: 100%; height: 100%; active: Router.current == Page.screen; }
+                    }
+                    PageHost {
+                        active: Router.current == Page.web;
+                        WebPage { width: 100%; height: 100%; active: Router.current == Page.web; }
+                    }
+                    PageHost {
+                        active: Router.current == Page.keyboard;
+                        KeyboardPage { width: 100%; height: 100%; active: Router.current == Page.keyboard; }
+                    }
+                    PageHost {
+                        active: Router.current == Page.notifications;
+                        NotificationsPage { width: 100%; height: 100%; active: Router.current == Page.notifications; }
+                    }
+                    PageHost {
+                        active: Router.current == Page.settings;
+                        SettingsPage { width: 100%; height: 100%; active: Router.current == Page.settings; }
+                    }
+                    PageHost {
+                        active: Router.current == Page.report;
+                        ReportPage { width: 100%; height: 100%; active: Router.current == Page.report; }
+                    }
+                    PageHost {
+                        active: Router.current == Page.achievements;
+                        AchievementPage { width: 100%; height: 100%; active: Router.current == Page.achievements; }
+                    }
+                }
+            }
+        }
+    }
+
+    if DeveloperData.preview: CelebrateCard {
+        width: root.width;
+        height: root.height;
+        name: "初次回响";
+        description: "开发者预览 · 第一次打开 Echo";
+        accepted => { DeveloperData.preview = false; }
+    }
+
+    AchievementCelebration {
+        width: root.width;
+        height: root.height;
+    }
+    TooltipLayer { }
+}

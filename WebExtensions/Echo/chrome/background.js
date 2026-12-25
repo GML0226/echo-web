@@ -1,0 +1,746 @@
+/*
+ * Echo Web Time — background service worker (Chrome/Edge MV3) and
+ * persistent background script (Firefox MV2).
+ *
+ * No DOM or window APIs are used here. All state that must survive a
+ * service-worker restart (settings, pending events, clientId) lives in
+ * storage.local. Pending events are persisted before they are sent.
+ */
+/* global EchoProtocol, EchoTracker, EchoApi, WebSocket, crypto, console, setTimeout, clearTimeout, setInterval, clearInterval */
+"use strict";
+
+// Chrome MV3 runs this file as a classic service worker, so the shared
+// scripts are loaded here. Firefox MV2 lists them before background.js in
+// the manifest; there the globals already exist and importScripts is never
+// touched (it does not exist in a Firefox background page).
+if (typeof EchoProtocol === "undefined" || typeof EchoTracker === "undefined" || typeof EchoApi === "undefined") {
+  if (typeof importScripts === "function") {
+    importScripts("shared/protocol.js", "shared/tracker.js", "shared/ext-api.js");
+  }
+}
+
+const Protocol = EchoProtocol;
+const Tracker = EchoTracker;
+const Ext = EchoApi;
+
+const STORAGE_KEYS = Object.freeze({
+  settings: "echoWebTime.settings",
+  pending: "echoWebTime.pending",
+  clientId: "echoWebTime.clientId",
+});
+
+const MESSAGE = Object.freeze({
+  getStatus: "echo-web-time:get-status",
+  saveSettings: "echo-web-time:save-settings",
+});
+
+const TIMING = Object.freeze({
+  CHECK_MS: 1000,
+  PING_MS: 10000,
+  RECONNECT_MS: 10000,
+  RESEND_MS: 15000,
+  MAX_FAILURES: 5,
+  IDLE_SECONDS: 300,
+});
+
+const BADGE_COLOR = "#F27A3E";
+const WS_OPEN = 1;
+
+// ------------------------------------------------------------------ state
+
+let settings = Protocol.defaultSettings();
+let pending = [];
+let pendingWriteChain = Promise.resolve();
+let clientId = "";
+let browserName = "Chrome";
+const tracker = Tracker.createTracker();
+
+let initialized = false;
+let bootPromise = null;
+
+/** @type {WebSocket|null} */
+let ws = null;
+let socketSeq = 0;
+let connected = false;
+let helloSent = false;
+let failures = 0;
+let serverPaused = false;
+let idleAway = false;
+let offlinePaused = false;
+let unauthorized = false;
+
+let reconnectTimer = null;
+let pingTimer = null;
+let checkTimer = null;
+let resendTimer = null;
+
+let checkInFlight = false;
+let checkAgain = false;
+let lastBadgeText = null;
+
+// ---------------------------------------------------------------- helpers
+
+function logWarn(message, err) {
+  try {
+    if (err !== undefined) console.warn("[Echo Web Time] " + message, err);
+    else console.warn("[Echo Web Time] " + message);
+  } catch (_) {
+    /* console may be unavailable */
+  }
+}
+
+function uuid() {
+  if (typeof crypto !== "undefined" && crypto && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [];
+  for (let i = 0; i < 16; i += 1) hex.push(bytes[i].toString(16).padStart(2, "0"));
+  return (
+    hex.slice(0, 4).join("") +
+    "-" +
+    hex.slice(4, 6).join("") +
+    "-" +
+    hex.slice(6, 8).join("") +
+    "-" +
+    hex.slice(8, 10).join("") +
+    "-" +
+    hex.slice(10, 16).join("")
+  );
+}
+
+function cloneWirePage(event) {
+  return {
+    type: "page",
+    eventId: event.eventId,
+    url: event.url,
+    title: event.title,
+    startTs: event.startTs,
+    duration: event.duration,
+  };
+}
+
+// ------------------------------------------------------ pending persistence
+
+/**
+ * Persist a snapshot of the in-memory pending queue. Writes are chained so
+ * an older snapshot can never land in storage after a newer one. The
+ * returned promise never rejects (failures are logged); callers use it as
+ * a durability barrier before sending.
+ */
+function persistPending() {
+  const snapshot = pending.map(cloneWirePage);
+  pendingWriteChain = pendingWriteChain
+    .catch(() => {})
+    .then(() => Ext.storageSet({ [STORAGE_KEYS.pending]: snapshot }))
+    .catch((err) => {
+      logWarn("无法保存待发送队列", err);
+    });
+  return pendingWriteChain;
+}
+
+function updateBadge() {
+  const text = pending.length > 0 ? (pending.length > 99 ? "99+" : String(pending.length)) : "";
+  if (text === lastBadgeText) return;
+  lastBadgeText = text;
+  Ext.setActionBadge(text, BADGE_COLOR).catch(() => {});
+}
+
+/**
+ * Turn tracker events into wire events. Each gets a UUID eventId, is added
+ * to pending, persisted, and only then sent on the current socket.
+ */
+function handleTrackerEvents(events) {
+  if (!Array.isArray(events) || events.length === 0) return;
+  let changed = false;
+  for (const base of events) {
+    const url = Protocol.cleanUrl(base.url);
+    const duration = Math.floor(base.duration);
+    if (url === null || !Number.isFinite(duration) || duration <= 0) continue;
+    const startTs = Math.floor(base.startTs);
+    if (!Number.isFinite(startTs) || startTs < 0) continue;
+
+    const page = {
+      type: "page",
+      eventId: uuid(),
+      url,
+      title: Protocol.normalizeTitle(base.title),
+      startTs,
+      duration,
+    };
+    pending.push(page);
+    changed = true;
+    while (pending.length > Protocol.MAX_PENDING) pending.shift();
+
+    persistPending().then(() => {
+      if (!isSocketReady()) return;
+      // The event may have been acknowledged (via a resent batch) or
+      // dropped as the oldest entry while this write was queued.
+      if (!pending.some((item) => item.eventId === page.eventId)) return;
+      sendJson(page);
+    });
+  }
+  if (changed) updateBadge();
+}
+
+// ------------------------------------------------------------- transport
+
+function isSocketReady() {
+  return !!(ws && connected && helloSent && ws.readyState === WS_OPEN);
+}
+
+function rawSend(sock, payload) {
+  try {
+    sock.send(typeof payload === "string" ? payload : JSON.stringify(payload));
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function sendJson(payload) {
+  if (!isSocketReady()) return false;
+  try {
+    ws.send(JSON.stringify(payload));
+    return true;
+  } catch (err) {
+    logWarn("发送失败，稍后重发", err);
+    return false;
+  }
+}
+
+/** Resend every unacknowledged event in batches of at most 50. */
+async function flushPending() {
+  await pendingWriteChain.catch(() => {});
+  if (!isSocketReady()) return;
+  const snapshot = pending.map(cloneWirePage);
+  for (let i = 0; i < snapshot.length; i += Protocol.MAX_BATCH) {
+    if (!isSocketReady()) break;
+    sendJson({ type: "events", events: snapshot.slice(i, i + Protocol.MAX_BATCH) });
+  }
+}
+
+function handleAck(message) {
+  if (!Array.isArray(message.eventIds)) return;
+  const ids = new Set();
+  for (const id of message.eventIds) {
+    if (typeof id === "string") ids.add(id);
+  }
+  if (ids.size === 0) return;
+  const before = pending.length;
+  // discarded=true means the server intentionally dropped the events (for
+  // example while paused); either way they leave the pending queue.
+  pending = pending.filter((event) => !ids.has(event.eventId));
+  if (pending.length === before) return;
+  persistPending();
+  updateBadge();
+}
+
+function clearReconnectTimer() {
+  if (reconnectTimer !== null) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+}
+
+function scheduleReconnect() {
+  if (unauthorized || reconnectTimer !== null) return;
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    connect();
+  }, TIMING.RECONNECT_MS);
+}
+
+function stopPing() {
+  if (pingTimer !== null) {
+    clearInterval(pingTimer);
+    pingTimer = null;
+  }
+}
+
+function startPing(sock, seq) {
+  stopPing();
+  pingTimer = setInterval(() => {
+    if (seq !== socketSeq || ws !== sock || sock.readyState !== WS_OPEN) return;
+    // A missing pong is fine; pings only keep the connection/worker alive.
+    rawSend(sock, Protocol.createPing(Date.now()));
+  }, TIMING.PING_MS);
+}
+
+/** Detach and close the current socket without triggering reconnect logic. */
+function dropSocket() {
+  socketSeq += 1;
+  const old = ws;
+  ws = null;
+  connected = false;
+  helloSent = false;
+  stopPing();
+  if (old) {
+    old.onopen = null;
+    old.onmessage = null;
+    old.onerror = null;
+    old.onclose = null;
+    try {
+      old.close();
+    } catch (_) {
+      /* ignore */
+    }
+  }
+}
+
+function registerConnectionFailure() {
+  failures += 1;
+  if (failures >= TIMING.MAX_FAILURES && !offlinePaused) {
+    setOfflinePaused(true, Date.now());
+  }
+  scheduleReconnect();
+}
+
+function connect() {
+  if (!initialized || unauthorized) return;
+  if (ws) return; // connecting, open, or waiting for onclose to clear it
+  clearReconnectTimer();
+  const seq = ++socketSeq;
+  let sock;
+  try {
+    sock = new WebSocket(Protocol.buildWebSocketUrl(settings));
+  } catch (err) {
+    logWarn("无法创建 WebSocket", err);
+    registerConnectionFailure();
+    return;
+  }
+  ws = sock;
+  connected = false;
+  helloSent = false;
+  sock.onopen = () => {
+    if (seq !== socketSeq || ws !== sock) return;
+    onSocketOpen(sock, seq);
+  };
+  sock.onmessage = (event) => {
+    if (seq !== socketSeq || ws !== sock) return;
+    onSocketMessage(event ? event.data : null);
+  };
+  sock.onerror = () => {
+    // Every failed WebSocket also fires onclose; failures are counted there.
+  };
+  sock.onclose = () => {
+    if (seq !== socketSeq || ws !== sock) return;
+    onSocketClose(sock);
+  };
+}
+
+function onSocketOpen(sock, seq) {
+  connected = true;
+  helloSent = false;
+  failures = 0;
+  const now = Date.now();
+
+  // A successful open ends the offline-pause condition. serverPaused is
+  // intentionally NOT cleared here: only hello_ack/wake decides that.
+  if (offlinePaused) setOfflinePaused(false, now);
+
+  const hello = Protocol.createHello({
+    clientId,
+    browser: browserName,
+    token: settings.token,
+  });
+  if (!rawSend(sock, hello)) {
+    try {
+      sock.close();
+    } catch (_) {
+      /* onclose will schedule the retry */
+    }
+    return;
+  }
+  helloSent = true;
+  startPing(sock, seq);
+  // hello is sent first; WebSocket preserves order, so these batches follow.
+  flushPending().catch((err) => logWarn("补发待发送记录失败", err));
+  if (!tracker.isPaused()) checkNow();
+}
+
+function onSocketClose(sock) {
+  if (ws !== sock) return;
+  const wasOpen = connected;
+  ws = null;
+  connected = false;
+  helloSent = false;
+  stopPing();
+  if (unauthorized) return;
+  if (wasOpen) {
+    // The established connection dropped. Reconnect attempts start now;
+    // the first failed attempt will make failures === 1.
+    failures = 0;
+    scheduleReconnect();
+  } else {
+    // A connection attempt failed before it ever opened.
+    registerConnectionFailure();
+  }
+}
+
+function onSocketMessage(raw) {
+  const message = Protocol.decodeServerMessage(typeof raw === "string" ? raw : null);
+  if (!message) return;
+  const now = Date.now();
+  switch (message.type) {
+    case "hello_ack":
+      if (message.tokenOk === false) {
+        handleUnauthorized(now);
+        return;
+      }
+      if (message.state === "sleep") setServerPaused(true, now);
+      else if (message.state === "active") setServerPaused(false, now);
+      break;
+    case "sleep":
+      setServerPaused(true, now);
+      break;
+    case "wake":
+      setServerPaused(false, now);
+      break;
+    case "ack":
+      handleAck(message);
+      break;
+    case "pong":
+      break;
+    case "error":
+      if (message.code === "unauthorized") handleUnauthorized(now);
+      else setServerPaused(true, now);
+      break;
+    default:
+      break;
+  }
+}
+
+// --------------------------------------------------------- pause reasons
+
+function setServerPaused(value, now) {
+  const next = Boolean(value);
+  if (serverPaused === next) return;
+  serverPaused = next;
+  handleTrackerEvents(tracker.setServerPaused(next, now));
+  if (!tracker.isPaused()) checkNow();
+}
+
+function setOfflinePaused(value, now) {
+  const next = Boolean(value);
+  if (offlinePaused === next) return;
+  offlinePaused = next;
+  handleTrackerEvents(tracker.setOfflinePaused(next, now));
+  if (!tracker.isPaused()) checkNow();
+}
+
+function applyIdleAway(away, now) {
+  const next = Boolean(away) && settings.idlePause;
+  if (idleAway === next) return;
+  idleAway = next;
+  handleTrackerEvents(tracker.setIdleAway(next, now));
+  if (!tracker.isPaused()) checkNow();
+}
+
+/** Ask the idle API for the current state (locked counts as away). */
+function refreshIdleState() {
+  if (!settings.idlePause) {
+    applyIdleAway(false, Date.now());
+    return Promise.resolve();
+  }
+  return Ext.setIdleDetectionInterval(TIMING.IDLE_SECONDS)
+    .then(() => Ext.queryIdleState(TIMING.IDLE_SECONDS))
+    .then((state) => {
+      if (!settings.idlePause) return;
+      applyIdleAway(state !== "active", Date.now());
+    })
+    .catch((err) => {
+      logWarn("无法读取系统空闲状态", err);
+    });
+}
+
+function handleIdleStateChanged(state) {
+  if (!settings.idlePause) return; // idlePause=false ignores idle states
+  applyIdleAway(state !== "active", Date.now());
+}
+
+/**
+ * Unauthorized: pause, keep pending, close, and do not reconnect until the
+ * user saves settings in the popup (saveSettings clears this flag).
+ */
+function handleUnauthorized(now) {
+  if (unauthorized) return;
+  unauthorized = true;
+  clearReconnectTimer();
+  dropSocket();
+  serverPaused = true;
+  handleTrackerEvents(tracker.setServerPaused(true, now));
+}
+
+function reconnectNow() {
+  clearReconnectTimer();
+  dropSocket();
+  failures = 0;
+  connect();
+}
+
+// -------------------------------------------------------- tab observation
+
+async function performCheck() {
+  let page = null;
+  try {
+    const win = await Ext.getLastFocusedWindow();
+    if (win && win.focused) {
+      const tabs = await Ext.queryActiveTab(win.id);
+      const tab = Array.isArray(tabs) && tabs.length > 0 ? tabs[0] : null;
+      if (tab) {
+        page = {
+          url: typeof tab.url === "string" ? tab.url : "",
+          title: typeof tab.title === "string" ? tab.title : "",
+        };
+      }
+    }
+  } catch (_) {
+    // No usable window/tab snapshot: settle and stop tracking for now.
+    page = null;
+  }
+  if (!initialized) return;
+  handleTrackerEvents(tracker.check(page, Date.now()));
+}
+
+/**
+ * Run a serialized check. Requests arriving while a check is awaiting the
+ * browser APIs coalesce into one more check, so the latest tab state wins.
+ */
+function checkNow() {
+  if (!initialized) return Promise.resolve();
+  if (checkInFlight) {
+    checkAgain = true;
+    return Promise.resolve();
+  }
+  checkInFlight = true;
+  return (async () => {
+    try {
+      do {
+        checkAgain = false;
+        await performCheck();
+      } while (checkAgain);
+    } finally {
+      checkInFlight = false;
+    }
+  })();
+}
+
+function startTimers() {
+  if (checkTimer !== null) return;
+  checkTimer = setInterval(() => {
+    checkNow().catch((err) => logWarn("定时检查标签页失败", err));
+  }, TIMING.CHECK_MS);
+  resendTimer = setInterval(() => {
+    flushPending().catch((err) => logWarn("定时重发失败", err));
+  }, TIMING.RESEND_MS);
+}
+
+// ----------------------------------------------------------- settings
+
+async function saveSettings(raw) {
+  const parsed = Protocol.parseSettingsInput(raw);
+  if (parsed.errors.length > 0) throw new Error(parsed.errors[0]);
+  const next = parsed.settings;
+
+  await Ext.storageSet({ [STORAGE_KEYS.settings]: next });
+  settings = next;
+
+  // Apply the idle preference before reconnecting so an idle user does not
+  // briefly start counting. Unauthorized stays paused (serverPaused) until
+  // the new hello_ack says active.
+  if (settings.idlePause) await refreshIdleState();
+  else applyIdleAway(false, Date.now());
+
+  unauthorized = false;
+  reconnectNow();
+  return { ...settings };
+}
+
+// ------------------------------------------------------------- status
+
+function buildStatus() {
+  const snap = tracker.snapshot();
+  let state;
+  let label;
+  let detail;
+  let tone;
+
+  if (unauthorized) {
+    state = "unauthorized";
+    label = "未授权";
+    tone = "danger";
+    detail = "访问令牌未被本机 Echo 接受。请检查令牌后保存设置重连。";
+  } else if (idleAway) {
+    state = "idle";
+    label = "离开电脑";
+    tone = "wait";
+    detail = "已有 5 分钟没有键盘或鼠标输入，计时已暂停；回来后自动继续。";
+  } else if (offlinePaused) {
+    state = "waiting";
+    label = "等待服务";
+    tone = "wait";
+    detail = "连续多次连不上本机 Echo，已暂停计时；记录仍保留，服务恢复后自动补发。";
+  } else if (serverPaused) {
+    state = "paused";
+    label = "已暂停";
+    tone = "wait";
+    detail = connected
+      ? "Echo 服务端让计时暂停了（例如电脑进入休眠），收到唤醒后自动继续。"
+      : "Echo 服务端处于暂停状态，连接恢复并唤醒后自动继续。";
+  } else if (connected) {
+    state = "connected";
+    label = "已连接";
+    tone = "ok";
+    detail = "正在统计焦点标签页的停留时间。";
+  } else {
+    state = "connecting";
+    label = failures > 0 ? "重连中" : "正在连接";
+    tone = "wait";
+    detail =
+      failures > 0
+        ? "连接中断，正在自动重连；期间继续计时并缓存记录。"
+        : "正在连接本机 Echo；短暂断开期间仍会继续计时并缓存记录。";
+  }
+
+  return {
+    state,
+    label,
+    detail,
+    tone,
+    connected: !!connected,
+    serverPaused: !!serverPaused,
+    idleAway: !!idleAway,
+    offlinePaused: !!offlinePaused,
+    unauthorized: !!unauthorized,
+    failures,
+    pendingCount: pending.length,
+    current: snap.current
+      ? {
+          url: snap.current.url,
+          title: snap.current.title,
+          domain: Protocol.displayHost(snap.current.url),
+        }
+      : null,
+    settings: { port: settings.port, token: settings.token, idlePause: settings.idlePause },
+    browser: browserName,
+    version: Protocol.EXTENSION_VERSION,
+  };
+}
+
+// ----------------------------------------------------------- lifecycle
+
+async function handleRuntimeMessage(message) {
+  if (!message || typeof message !== "object") return { ok: false, error: "无效消息" };
+  await ensureInit();
+  if (message.type === MESSAGE.getStatus) {
+    return { ok: true, status: buildStatus() };
+  }
+  if (message.type === MESSAGE.saveSettings) {
+    try {
+      const saved = await saveSettings(message.settings);
+      return { ok: true, settings: saved, status: buildStatus() };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err && err.message ? err.message : String(err),
+        status: buildStatus(),
+      };
+    }
+  }
+  return { ok: false, error: "未知消息" };
+}
+
+function runWhenReady(fn) {
+  if (initialized) {
+    fn();
+    return;
+  }
+  ensureInit().then(fn, (err) => logWarn("初始化失败", err));
+}
+
+function requestCheck() {
+  runWhenReady(() => {
+    checkNow().catch((err) => logWarn("检查标签页失败", err));
+  });
+}
+
+function registerListeners() {
+  Ext.onTabActivated(() => {
+    requestCheck();
+  });
+  Ext.onTabUpdated((tabId, changeInfo, tab) => {
+    if (!changeInfo || typeof changeInfo !== "object") return;
+    // Only URL/title changes can affect the tracked page or its label.
+    const relevant =
+      Object.prototype.hasOwnProperty.call(changeInfo, "url") ||
+      Object.prototype.hasOwnProperty.call(changeInfo, "title");
+    if (!relevant) return;
+    if (tab && tab.active === false) return; // background tabs are not counted
+    requestCheck();
+  });
+  Ext.onWindowFocusChanged(() => {
+    requestCheck();
+  });
+  Ext.onIdleStateChanged((state) => {
+    runWhenReady(() => handleIdleStateChanged(state));
+  });
+  Ext.onMessage((message) => handleRuntimeMessage(message));
+}
+
+async function boot() {
+  browserName = Ext.detectBrowserName();
+
+  let stored = {};
+  try {
+    stored = (await Ext.storageGet([STORAGE_KEYS.settings, STORAGE_KEYS.pending, STORAGE_KEYS.clientId])) || {};
+  } catch (err) {
+    logWarn("读取本地存储失败，将使用默认值", err);
+  }
+
+  settings = Protocol.sanitizeSettings(stored[STORAGE_KEYS.settings]);
+  pending = Protocol.sanitizePending(stored[STORAGE_KEYS.pending]);
+  clientId =
+    typeof stored[STORAGE_KEYS.clientId] === "string" && stored[STORAGE_KEYS.clientId].trim().length > 0
+      ? stored[STORAGE_KEYS.clientId]
+      : "";
+
+  const initialWrites = {};
+  if (!clientId) {
+    clientId = uuid();
+    initialWrites[STORAGE_KEYS.clientId] = clientId;
+  }
+  if (stored[STORAGE_KEYS.settings] === undefined) {
+    initialWrites[STORAGE_KEYS.settings] = { ...settings };
+  }
+  if (Object.keys(initialWrites).length > 0) {
+    try {
+      await Ext.storageSet(initialWrites);
+    } catch (err) {
+      logWarn("写入初始配置失败", err);
+    }
+  }
+
+  initialized = true;
+  updateBadge();
+  startTimers();
+
+  if (settings.idlePause) await refreshIdleState();
+  else applyIdleAway(false, Date.now());
+
+  connect();
+  checkNow().catch((err) => logWarn("首次检查失败", err));
+}
+
+function ensureInit() {
+  if (!bootPromise) bootPromise = boot();
+  return bootPromise;
+}
+
+// Listeners are registered synchronously so events arriving during the
+// asynchronous boot are queued behind the same initialization promise.
+registerListeners();
+ensureInit().catch((err) => logWarn("启动失败", err));

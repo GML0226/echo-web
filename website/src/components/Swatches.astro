@@ -1,0 +1,111 @@
+---
+// 强调色色板：与程序「设置 → 外观」一致，6 个圆点，选中的带对勾和外环，点击立即生效。
+import Icon from "./Icon.astro";
+import { dicts, type Lang } from "../i18n";
+import { ACCENTS } from "../lib/site";
+
+interface Props {
+  lang: Lang;
+  size?: "sm" | "lg";
+}
+const { lang, size = "sm" } = Astro.props;
+const t = dicts[lang];
+---
+
+<div class:list={["swatches", `swatches-${size}`]} role="group" aria-label={t.accent.label}>
+  {
+    ACCENTS.map((a) => (
+      <button
+        class="swatch"
+        data-set-accent={a}
+        aria-pressed="false"
+        aria-label={t.accent.names[a]}
+        title={t.accent.names[a]}
+        style={`--c: var(--swatch-${a})`}
+      >
+        <span class="swatch-dot">
+          <Icon name="check" size={size === "lg" ? 18 : 12} />
+        </span>
+        {size === "lg" && <span class="swatch-name">{t.accent.names[a]}</span>}
+      </button>
+    ))
+  }
+</div>
+
+<style>
+  .swatches {
+    display: flex;
+    gap: 10px;
+  }
+  .swatches-lg {
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .swatch {
+    display: grid;
+    justify-items: center;
+    gap: 8px;
+    border-radius: var(--r-full);
+  }
+  .swatches-lg .swatch {
+    width: 64px;
+    padding: 10px 0 8px;
+    border-radius: var(--r-md);
+    transition: background-color var(--dur-micro) var(--ease);
+  }
+  .swatches-lg .swatch:hover {
+    background: var(--surface-hover);
+  }
+  .swatch-dot {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--c);
+    color: var(--white);
+    box-shadow:
+      0 0 0 2px var(--surface),
+      0 0 0 3px transparent;
+    transition:
+      box-shadow var(--dur-state) var(--ease),
+      transform var(--dur-micro) var(--ease);
+  }
+  .swatches-lg .swatch-dot {
+    width: 40px;
+    height: 40px;
+  }
+  .swatch:hover .swatch-dot {
+    transform: scale(1.08);
+  }
+  .swatch:active .swatch-dot {
+    transform: scale(0.92);
+  }
+  .swatch-dot :global(.icon) {
+    opacity: 0;
+    transform: scale(0.6);
+    transition:
+      opacity var(--dur-fast) var(--ease),
+      transform var(--dur-fast) var(--ease);
+  }
+  .swatch[aria-pressed="true"] .swatch-dot {
+    box-shadow:
+      0 0 0 2px var(--surface),
+      0 0 0 4px var(--c);
+  }
+  .swatch[aria-pressed="true"] .swatch-dot :global(.icon) {
+    opacity: 1;
+    transform: none;
+  }
+  .swatch[data-set-accent="amber"] .swatch-dot {
+    color: var(--on-amber);
+  }
+  .swatch-name {
+    font-size: 13px;
+    color: var(--text-2);
+    font-weight: 600;
+  }
+  .swatch[aria-pressed="true"] .swatch-name {
+    color: var(--text);
+  }
+</style>

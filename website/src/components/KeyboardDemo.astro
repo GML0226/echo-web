@@ -1,0 +1,515 @@
+---
+// 键盘统计页的复刻（crates/echo-ui/ui/components/keyboard-heatmap.slint）：完整 ANSI 布局，
+// 键帽下沿 3px 底唇，热度从 surface-2 到 accent 分 5 档。
+// 访客在页面上按键时，演示数据清空，换成「你的键盘」：只数每个键按了几次（忽略长按重复），
+// 不保存敲了什么、也不保存先后顺序，刷新就没了。
+import Bobo from "./Bobo.astro";
+import { dicts, type Lang } from "../i18n";
+import { KEYS, KEY_W, KEY_H, HOURS, SPACE_LABEL } from "../data/demo";
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const t = dicts[lang];
+const k = t.features.keyboard;
+const maxHeat = Math.max(...KEYS.map((key) => key[5]));
+const level = (v: number) => (v <= 0 ? 0 : Math.min(4, Math.ceil((v / maxHeat) * 4)));
+const hourMax = Math.max(...HOURS);
+const scMax = 1284;
+---
+
+<div
+  class="demo card reveal"
+  data-kb
+  data-tip={k.tip}
+  data-per={k.convertPer}
+  data-convert={k.convert}
+  data-mine={k.mine}
+>
+  <Bobo pose="typing" size={170} class="kb-bobo" />
+
+  <div class="top">
+    <div class="counter">
+      <p class="cap">{k.counter}</p>
+      <p class="count">
+        <span class="num" data-kb-count>0</span>{k.unit && <small>{k.unit}</small>}
+      </p>
+      <p class="hint" data-kb-hint>
+        <span class="pulse" aria-hidden="true"></span>
+        <span class="hint-key">{k.hint}</span>
+        <span class="hint-touch">{k.hintTouch}</span>
+      </p>
+    </div>
+  </div>
+
+  <div class="board-head">
+    <span class="chip" data-kb-label>{k.demo}</span>
+    <span class="legend" aria-hidden="true">
+      {k.less}<i class="lv-0"></i><i class="lv-1"></i><i class="lv-2"></i><i class="lv-3"></i><i class="lv-4"></i>{k.more}
+    </span>
+  </div>
+
+  <div class="board" style={`--w:${KEY_W};--h:${KEY_H}`} role="group" aria-label={k.title}>
+    {
+      KEYS.map(([x, y, w, label, code, heat]) => (
+        <button
+          class="key"
+          tabindex="-1"
+          data-code={code}
+          data-heat={heat}
+          data-level={level(heat)}
+          style={`left:${(x / KEY_W) * 100}%;top:${(y / KEY_H) * 100}%;width:${(w / KEY_W) * 100}%;height:${(1 / KEY_H) * 100}%`}
+          aria-label={label || SPACE_LABEL[lang]}
+        >
+          <span class="cap-face">{label}</span>
+        </button>
+      ))
+    }
+  </div>
+
+  <p class="note">
+    <span class="lock" aria-hidden="true"></span>{k.local}
+    <button class="reset link" data-kb-reset hidden>{k.reset}</button>
+  </p>
+
+  <div class="bottom">
+    <div class="sc">
+      <p class="sub-title">{k.shortcuts}</p>
+      <ul>
+        {
+          k.shortcutList.map((s) => (
+            <li>
+              <span class="combo">
+                {s.keys.map((key, i) => (
+                  <>
+                    {i > 0 && <span class="plus">+</span>}
+                    <kbd class="kbd">{key}</kbd>
+                  </>
+                ))}
+              </span>
+              <span class="sc-bar">
+                <span style={`width:${(Number(s.n.replace(/,/g, "")) / scMax) * 100}%`} />
+              </span>
+              <span class="sc-n num">{s.n}</span>
+            </li>
+          ))
+        }
+      </ul>
+    </div>
+    <div class="hours">
+      <p class="sub-title">{lang === "zh" ? "一天中的敲击" : "Typing through the day"}</p>
+      <div class="hour-bars" aria-hidden="true">
+        {HOURS.map((v) => <span style={`--h:${Math.max(2, (v / hourMax) * 100)}%`} class:list={{ peak: v === hourMax }} />)}
+      </div>
+      <div class="hour-axis" aria-hidden="true">
+        <span>0</span><span>6</span><span>12</span><span>18</span><span>24</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  document.querySelectorAll<HTMLElement>("[data-kb]").forEach((demo) => {
+    const keys = new Map<string, HTMLElement>();
+    demo.querySelectorAll<HTMLElement>(".key").forEach((el) => keys.set(el.dataset.code!, el));
+    const countEl = demo.querySelector<HTMLElement>("[data-kb-count]")!;
+    const hint = demo.querySelector<HTMLElement>("[data-kb-hint]")!;
+    const label = demo.querySelector<HTMLElement>("[data-kb-label]")!;
+    const reset = demo.querySelector<HTMLButtonElement>("[data-kb-reset]")!;
+    const bobo = demo.querySelector<HTMLElement>(".kb-bobo");
+    const per = Number(demo.dataset.per ?? 350);
+    const tip = demo.dataset.tip ?? "{key} · {n}";
+    const locale = document.documentElement.lang;
+
+    // 只有「每个键按了几次」——没有文字，没有顺序
+    const counts = new Map<string, number>();
+    let total = 0;
+    let mine = false;
+    let inView = false;
+
+    const paint = () => {
+      const max = Math.max(1, ...counts.values());
+      keys.forEach((el, code) => {
+        const n = counts.get(code) ?? 0;
+        el.dataset.level = String(n === 0 ? 0 : Math.min(4, Math.ceil((n / max) * 4)));
+        el.title = tip.replace("{key}", el.getAttribute("aria-label") ?? code).replace("{n}", n.toLocaleString(locale));
+      });
+      countEl.textContent = total.toLocaleString(locale);
+      const n = total / per;
+      hint.dataset.state = "converted";
+      hint.querySelector(".hint-key")!.textContent = (demo.dataset.convert ?? "").replace(
+        "{n}",
+        n < 10 ? n.toFixed(1).replace(/\.0$/, "") : Math.round(n).toLocaleString(locale),
+      );
+    };
+
+    const press = (code: string) => {
+      const el = keys.get(code);
+      if (!el) return;
+      if (!mine) {
+        mine = true;
+        label.textContent = demo.dataset.mine ?? "";
+        label.classList.add("is-mine");
+        reset.hidden = false;
+      }
+      counts.set(code, (counts.get(code) ?? 0) + 1);
+      total += 1;
+      paint();
+      el.classList.remove("is-down");
+      void el.offsetWidth;
+      el.classList.add("is-down");
+      window.setTimeout(() => el.classList.remove("is-down"), 140);
+      if (bobo) {
+        bobo.classList.remove("tap");
+        void bobo.offsetWidth;
+        bobo.classList.add("tap");
+      }
+    };
+
+    // 页面滚到键盘附近时，空格和方向键不滚动页面（只在没有聚焦任何控件时）
+    const scrollKeys = new Set(["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End"]);
+    window.addEventListener("keydown", (e) => {
+      if (e.repeat) return; // 与 daemon 一致：只计按下，忽略长按重复
+      const target = e.target as HTMLElement;
+      if (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
+      press(e.code);
+      if (inView && scrollKeys.has(e.code) && (target === document.body || target === document.documentElement)) {
+        e.preventDefault();
+      }
+    });
+    demo.querySelector(".board")!.addEventListener("click", (e) => {
+      const key = (e.target as Element).closest<HTMLElement>(".key");
+      if (key) press(key.dataset.code!);
+    });
+    reset.addEventListener("click", () => {
+      counts.clear();
+      total = 0;
+      paint();
+    });
+
+    // 触屏设备没有键盘：进入视口后播放一小段演示数据
+    const touch = matchMedia("(hover: none)").matches;
+    if (touch) hint.dataset.touch = "";
+    const weighted = [...keys.entries()].flatMap(([code, el]) => Array(Number(el.dataset.heat ?? 0)).fill(code) as string[]);
+    let timer = 0;
+    new IntersectionObserver(
+      ([e]) => {
+        inView = e!.isIntersecting && e!.intersectionRatio > 0.4;
+        if (touch && e!.isIntersecting && !timer && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          let left = 120;
+          timer = window.setInterval(() => {
+            press(weighted[Math.floor(Math.random() * weighted.length)]!);
+            if (--left <= 0) clearInterval(timer);
+          }, 160);
+        }
+      },
+      { threshold: [0, 0.4, 0.6] },
+    ).observe(demo);
+  });
+</script>
+
+<style>
+  .demo {
+    position: relative;
+    margin-top: 120px;
+    padding: 28px 28px 24px;
+  }
+  .demo :global(.kb-bobo) {
+    position: absolute;
+    right: 28px;
+    top: -132px;
+    width: 170px;
+    transform-origin: 50% 90%;
+  }
+  .demo :global(.kb-bobo.tap) {
+    animation: tap 180ms var(--ease) !important;
+    opacity: 1;
+  }
+  @keyframes tap {
+    40% {
+      transform: translateY(3px) scale(1.04, 0.94);
+    }
+  }
+
+  .cap {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-2);
+  }
+  .count {
+    margin-top: 2px;
+    font-size: 56px;
+    line-height: 1.1;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .count small {
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--text-2);
+    margin-left: 6px;
+  }
+  .hint {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 6px;
+    min-height: 24px;
+    font-size: 14px;
+    color: var(--text-2);
+  }
+  .pulse {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    animation: blink 1.4s steps(1) infinite;
+  }
+  .hint[data-state="converted"] .pulse {
+    animation: none;
+  }
+  @keyframes blink {
+    50% {
+      opacity: 0.2;
+    }
+  }
+  .hint-touch {
+    display: none;
+  }
+  .hint[data-touch]:not([data-state]) .hint-key {
+    display: none;
+  }
+  .hint[data-touch]:not([data-state]) .hint-touch {
+    display: inline;
+  }
+
+  .board-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 22px;
+  }
+  .board-head :global(.is-mine) {
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+  }
+  .legend {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    color: var(--text-3);
+  }
+  .legend i {
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+  }
+  .legend i:first-of-type {
+    margin-left: 4px;
+  }
+  .legend i:last-of-type {
+    margin-right: 4px;
+  }
+
+  .board {
+    position: relative;
+    margin-top: 14px;
+    aspect-ratio: var(--w) / var(--h);
+    user-select: none;
+  }
+  .key {
+    position: absolute;
+    padding: 2px;
+    --face: var(--surface);
+    --edge: var(--border-strong);
+    --ink: var(--text-2);
+  }
+  .cap-face {
+    display: grid;
+    place-items: center;
+    height: calc(100% - 3px);
+    border-radius: var(--r-sm);
+    background: var(--face);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 3px 0 var(--edge);
+    color: var(--ink);
+    font-size: clamp(8px, 1vw, 12px);
+    font-weight: 600;
+    line-height: 1;
+    overflow: hidden;
+    white-space: nowrap;
+    transition:
+      background-color var(--dur-number) var(--ease),
+      box-shadow var(--dur-number) var(--ease),
+      color var(--dur-number) var(--ease),
+      transform 60ms var(--ease);
+  }
+  .key:hover .cap-face {
+    transform: translateY(1px);
+    box-shadow: 0 2px 0 var(--edge);
+  }
+  .key:global(.is-down) .cap-face {
+    transform: translateY(3px);
+    box-shadow: 0 0 0 var(--edge);
+    transition-duration: 0ms;
+  }
+  .key[data-level="1"] {
+    --face: var(--heat-1);
+    --edge: var(--heat-1-edge);
+    --ink: var(--text);
+  }
+  .key[data-level="2"] {
+    --face: var(--heat-2);
+    --edge: var(--heat-2-edge);
+    --ink: var(--text);
+  }
+  .key[data-level="3"] {
+    --face: var(--heat-3);
+    --edge: var(--heat-3-edge);
+    --ink: var(--on-accent);
+  }
+  .key[data-level="4"] {
+    --face: var(--heat-4);
+    --edge: var(--accent-lip);
+    --ink: var(--on-accent);
+  }
+  .key:not([data-level="0"]) .cap-face {
+    border-color: transparent;
+  }
+  .lv-0 {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+  .lv-1 {
+    background: var(--heat-1);
+  }
+  .lv-2 {
+    background: var(--heat-2);
+  }
+  .lv-3 {
+    background: var(--heat-3);
+  }
+  .lv-4 {
+    background: var(--heat-4);
+  }
+
+  .note {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 14px;
+    font-size: 13px;
+    color: var(--text-3);
+  }
+  .lock {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--success);
+  }
+  .reset {
+    margin-left: auto;
+    font-size: 13px;
+  }
+
+  .bottom {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 32px;
+    margin: 24px -28px -24px;
+    padding: 22px 28px 24px;
+    border-top: 1px solid var(--border);
+  }
+  .sub-title {
+    font-size: 14px;
+    font-weight: 700;
+    margin-bottom: 14px;
+  }
+  .sc ul {
+    display: grid;
+    gap: 10px;
+  }
+  .sc li {
+    display: grid;
+    grid-template-columns: 96px 1fr 48px;
+    align-items: center;
+    gap: 12px;
+  }
+  .combo {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .plus {
+    font-size: 11px;
+    color: var(--text-3);
+  }
+  .sc-bar {
+    height: 6px;
+    border-radius: var(--r-full);
+    background: var(--surface-2);
+    overflow: hidden;
+  }
+  .sc-bar span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--accent);
+  }
+  .sc-n {
+    font-size: 13px;
+    font-weight: 600;
+    text-align: right;
+  }
+  .hour-bars {
+    display: grid;
+    grid-template-columns: repeat(24, 1fr);
+    gap: 3px;
+    align-items: end;
+    height: 120px;
+  }
+  .hour-bars span {
+    height: var(--h);
+    border-radius: 3px 3px 0 0;
+    background: var(--heat-2);
+  }
+  .hour-bars span.peak {
+    background: var(--accent);
+  }
+  .hour-axis {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 6px;
+    font-size: 11px;
+    color: var(--text-3);
+  }
+
+  @media (max-width: 760px) {
+    .demo {
+      padding: 22px 16px 20px;
+      margin-top: 100px;
+    }
+    .demo :global(.kb-bobo) {
+      width: 130px;
+      top: -102px;
+      right: 12px;
+    }
+    .count {
+      font-size: 44px;
+    }
+    .bottom {
+      grid-template-columns: 1fr;
+      margin-inline: -16px;
+      padding-inline: 16px;
+    }
+    .cap-face {
+      border-radius: 3px;
+      font-size: 7px;
+    }
+    .key {
+      padding: 1px;
+    }
+  }
+</style>

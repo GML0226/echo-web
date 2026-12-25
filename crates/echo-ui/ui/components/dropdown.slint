@@ -1,0 +1,186 @@
+// 下拉框：高 32，surface 底 + 1px border-strong，圆角 6，右侧 chevron；展开的菜单用 shadow-pop。
+
+import { Theme } from "../theme.slint";
+import { Label, Icon, FocusRing, KeyboardFocus } from "basics.slint";
+import { ScrollView } from "scrollview.slint";
+import { Icons } from "icons.slint";
+
+/// ```slint
+/// Dropdown {
+///     items: ["4:00", "5:00", "6:00"];
+///     current-index <=> SettingsData.day-start-index;
+///     selected(i) => { SettingsData.set-day-start(i); }
+/// }
+/// ```
+export component Dropdown {
+    in property <[string]> items;
+    in-out property <int> current-index;
+    in property <string> placeholder: "请选择";
+    in property <bool> enabled: true;
+    callback selected(index: int);
+
+    property <int> visible-rows: min(9, root.items.length);
+    property <length> row-height: Theme.control-height;
+    property <length> menu-pad: Theme.space-4;
+    /// 给菜单阴影留出的透明边距
+    property <length> shadow-room: 16px;
+
+    height: Theme.control-height;
+    min-width: 96px;
+    preferred-width: 180px;
+    opacity: root.enabled ? 1 : Theme.disabled-opacity;
+
+    accessible-role: combobox;
+    accessible-value: root.current-index >= 0 && root.current-index < root.items.length
+        ? root.items[root.current-index] : "";
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.show-menu(); }
+
+    function choose(i: int) {
+        if (i < 0 || i >= root.items.length) { return; }
+        if (i != root.current-index) {
+            root.current-index = i;
+            root.selected(i);
+        }
+    }
+
+    function show-menu() {
+        if (!root.enabled || root.items.length == 0) { return; }
+        popup.show();
+    }
+
+    Rectangle {
+        border-radius: Theme.radius-sm;
+        border-width: 1px;
+        border-color: popup.is-open ? Theme.accent : Theme.border-strong;
+        background: ta.has-hover && root.enabled && !popup.is-open ? Theme.surface-hover : Theme.surface;
+        animate background, border-color { duration: Theme.dur-micro; easing: Theme.ease; }
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.space-12;
+        padding-right: Theme.space-8;
+        spacing: Theme.space-8;
+        cross-axis-alignment: center;
+
+        Label {
+            horizontal-stretch: 1;
+            overflow: elide;
+            text: root.current-index >= 0 && root.current-index < root.items.length
+                ? root.items[root.current-index] : root.placeholder;
+            color: root.current-index >= 0 && root.current-index < root.items.length
+                ? Theme.text : Theme.text-3;
+        }
+        Icon {
+            source: Icons.chevron-down;
+            size: Theme.icon-size-sm;
+            color: Theme.text-2;
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.show-menu(); }
+    }
+
+    focus := KeyboardFocus {
+        enabled: root.enabled;
+        activated => { root.show-menu(); }
+        arrow(delta) => {
+            root.choose(max(0, min(root.items.length - 1, root.current-index + delta)));
+            true
+        }
+    }
+
+    FocusRing { show: focus.show-ring; radius: Theme.radius-sm; }
+
+    popup := PopupWindow {
+        x: -root.shadow-room;
+        y: root.height + Theme.space-4 - root.shadow-room;
+        width: root.width + 2 * root.shadow-room;
+        height: root.visible-rows * root.row-height + 2 * root.menu-pad + 2 * root.shadow-room;
+        close-policy: close-on-click-outside;
+
+
+        // 双层阴影：外层 shadow-pop，内层 shadow-pop-2
+        Rectangle {
+            x: root.shadow-room;
+            y: root.shadow-room;
+            width: parent.width - 2 * root.shadow-room;
+            height: parent.height - 2 * root.shadow-room;
+            border-radius: Theme.radius-md;
+            background: Theme.surface;
+            drop-shadow-offset-x: Theme.shadow-pop.x;
+            drop-shadow-offset-y: Theme.shadow-pop.y;
+            drop-shadow-blur: Theme.shadow-pop.blur;
+            drop-shadow-color: Theme.shadow-pop.color;
+
+            Rectangle {
+                border-radius: Theme.radius-md;
+                border-width: 1px;
+                border-color: Theme.border;
+                background: Theme.surface;
+                drop-shadow-offset-x: Theme.shadow-pop-2.x;
+                drop-shadow-offset-y: Theme.shadow-pop-2.y;
+                drop-shadow-blur: Theme.shadow-pop-2.blur;
+                drop-shadow-color: Theme.shadow-pop-2.color;
+            }
+
+            ScrollView {
+                x: root.menu-pad;
+                y: root.menu-pad;
+                width: parent.width - 2 * root.menu-pad;
+                height: root.visible-rows * root.row-height;
+                inset-x: 0px;
+                inset-top: 0px;
+                inset-bottom: 0px;
+                spacing: 0px;
+                init => {
+                    self.scroll-y = -max(0, min(root.items.length - root.visible-rows,
+                        root.current-index - floor(root.visible-rows / 2))) * root.row-height;
+                }
+
+                for item[i] in root.items: Rectangle {
+                    height: root.row-height;
+                    border-radius: Theme.radius-sm;
+                    background: row-ta.has-hover ? Theme.surface-hover : Theme.transparent;
+
+                    accessible-role: list-item;
+                    accessible-label: item;
+                    accessible-item-selected: i == root.current-index;
+                    accessible-item-index: i;
+
+                    HorizontalLayout {
+                        padding-left: Theme.space-8;
+                        padding-right: Theme.space-8;
+                        spacing: Theme.space-8;
+                        cross-axis-alignment: center;
+
+                        Label {
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                            text: item;
+                            style: i == root.current-index ? Theme.body-strong : Theme.body;
+                            color: i == root.current-index ? Theme.accent-strong : Theme.text;
+                        }
+                        Icon {
+                            source: Icons.check;
+                            size: Theme.icon-size-sm;
+                            color: Theme.accent-strong;
+                            opacity: i == root.current-index ? 1 : 0;
+                        }
+                    }
+
+                    row-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.choose(i);
+                            popup.close();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

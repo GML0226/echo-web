@@ -1,0 +1,186 @@
+// 报告卡片的数据结构（Rust：src/pages/report/view.rs 生成）。
+//
+// 同一套卡片组件既用于界面里的报告页（pages/report.slint），也用于 `--render-report` 子进程离屏出图，
+// 所以卡片只通过 `card: ReportCardData` 拿数据，不读任何页面全局。
+
+import { BoboPose } from "bobo.slint";
+
+export { BoboPose }
+
+/// 每张卡片一个主题。
+export enum ReportCardKind {
+    cover,       // 封面：波波（戴眼镜）+ 期间 +「这是我们一起的第 N 周」
+    highlights,  // 年度回响专属：这一年的高光
+    total,       // 总时长与对比
+    apps,        // 最爱应用 Top 3
+    busiest,     // 最忙的一天（每日 / 每月柱状图）
+    latest,      // 最晚的一次
+    keyboard,    // 键盘之最
+    mouse,       // 鼠标里程换算
+    summary,     // 波波的总结
+}
+
+/// 卡片里的一行（应用、统计项、键盘之最）。
+export struct ReportRow {
+    label: string,
+    value: string,
+    sub: string,
+    /// 应用的数据色（`Theme.data-color`）；< 0 表示不是应用
+    color-id: int,
+    /// 应用名首字母（色块里显示）
+    initial: string,
+    /// 占比横条 0–1；< 0 不画
+    share: float,
+    /// 键帽（最常按的键 / 快捷键拆开的各个键）
+    keys: [string],
+}
+
+/// 柱状图的一根柱子（`value` 已按最大值归一到 0–1）。
+export struct ReportBar {
+    value: float,
+    /// 轴标签（空串不显示）
+    label: string,
+    highlight: bool,
+}
+
+export struct ReportCardData {
+    kind: ReportCardKind,
+    /// 左上角的主题名（「屏幕时间」）
+    eyebrow: string,
+    /// 右上角的页码（「2 / 8」）
+    index: string,
+    /// 主角上方的一句话
+    lead: string,
+    /// 文字主角（时刻、应用名、日期）；为空时显示数字主角
+    hero-text: string,
+    /// 数字主角：n1 u1 [n2 u2]，例如「32 小时 15 分」「12,345 次」「1.3 km」
+    n1: float,
+    n1-decimals: int,
+    u1: string,
+    show-n2: bool,
+    n2: float,
+    u2: string,
+    /// 主角下方的说明
+    detail: string,
+    /// 中性的环比标签（空串不显示）
+    chip: string,
+    /// 换算 / 波波说的话
+    note: string,
+    rows: [ReportRow],
+    bars: [ReportBar],
+    /// 最晚的一次：在「一天起点 → 次日起点」轨道上的位置 0–1
+    marker: float,
+    /// 轨道两端 / 中间的刻度文字
+    ticks: [string],
+    bobo: BoboPose,
+    /// 底部左侧：「周报 · 11 月 30 日 – 12 月 6 日」
+    footer: string,
+}
+
+// ---------------------------------------------------------------- 长图报告（components/report-long.slint）
+
+/// 概览里的一格。`icon`：0 时钟 1 日历 2 键盘 3 点击 4 里程 5 鼠标 6 沙漏 7 日出 8 月亮 9 计时器 10 日历打勾
+export struct LongTile {
+    icon: int,
+    label: string,
+    value: string,
+    unit: string,
+    sub: string,
+}
+
+/// 一天里的四个时段（上午 / 下午 / 晚上 / 深夜）。
+export struct LongPart {
+    label: string,
+    hours: string,
+    percent: string,
+    share: float,
+    /// 前面各段占比之和（画分段条用）
+    start: float,
+}
+
+/// 应用排行的一行。
+export struct LongApp {
+    rank: int,
+    name: string,
+    icon: image,
+    has-icon: bool,
+    initial: string,
+    color-id: int,
+    duration: string,
+    percent: string,
+    /// 相对第一名的长度 0–1
+    share: float,
+}
+
+/// 高光时刻的一行。`icon` 同 [`LongTile`]
+export struct LongRecord {
+    icon: int,
+    label: string,
+    value: string,
+    sub: string,
+}
+
+/// 键位排行的一格。
+export struct LongKey {
+    key: string,
+    count: string,
+    /// 相对第一名 0–1
+    share: float,
+}
+
+export struct ReportLongData {
+    /// 「周报」「月报」「年度回响」
+    kind-title: string,
+    /// 「12 月 1 日 – 12 月 7 日」
+    period: string,
+    /// 「这是我们一起的第 28 周」
+    together: string,
+    /// 「这一周的屏幕时间」
+    total-lead: string,
+    n1: float,
+    u1: string,
+    show-n2: bool,
+    n2: float,
+    u2: string,
+    /// 中性环比（空串不显示）
+    compare: string,
+    /// 「够看 26 部电影」
+    total-note: string,
+    tiles: [LongTile],
+
+    daily-title: string,
+    daily-caption: string,
+    daily: [ReportBar],
+    /// 日均线的高度 0–1（< 0 不画）
+    daily-avg: float,
+    daily-avg-label: string,
+    /// 月报 / 年度：平均每个周几（空数组不显示）
+    weekday: [ReportBar],
+    weekday-caption: string,
+
+    hourly: [ReportBar],
+    hourly-caption: string,
+    /// 作息标签：「夜猫子」「早起鸟」…（空串不显示）
+    persona: string,
+    parts: [LongPart],
+
+    apps-caption: string,
+    apps: [LongApp],
+    records: [LongRecord],
+
+    keys: float,
+    keys-note: string,
+    top-keys: [LongKey],
+    shortcuts: [ReportRow],
+
+    mouse: float,
+    mouse-decimals: int,
+    mouse-unit: string,
+    mouse-rows: [ReportRow],
+
+    summary: string,
+    signoff: string,
+    bobo: BoboPose,
+    /// 「Echo · 周报 · 生成于 2026 年 12 月 12 日」
+    footer: string,
+}

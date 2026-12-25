@@ -1,0 +1,263 @@
+// 键盘统计页（DESIGN.md 11.3）。数据和回调放在 `KeyboardData`，Rust 侧在 src/pages/keyboard.rs 的 `setup()` 里接线。
+//
+// 自上而下：标题 + 期间分段控件 + 总按键数（本页唯一的 display 大数字）→ 键盘热力图 →
+// 常用快捷键 + 一天中的敲击分布（窄窗口时上下排）→ 鼠标分区。所选期间没有数据时显示空状态。
+
+import { Theme, Layout } from "../theme.slint";
+import {
+    ScrollView, PageHeader, EmptyState, Card, Label, Icon, Icons, VDivider, SegmentedControl, TabularNumber
+} from "../components.slint";
+import { KeyboardKey, KeyboardHeatmap, KeyboardHeatLegend } from "../components/keyboard-heatmap.slint";
+import { KeyboardShortcut, KeyboardHour, ShortcutRow, HourBars, MouseStat } from "../components/keyboard-charts.slint";
+
+/// 键盘统计页的数据与回调（Rust：`ui.global::<KeyboardData>()`）。
+export global KeyboardData {
+    /// 首次加载数据前为 true
+    in-out property <bool> loading: true;
+    /// 所选期间有没有任何键鼠记录
+    in-out property <bool> has-data;
+    /// 0 = 今天，1 = 本周，2 = 本月
+    in-out property <int> period;
+    /// 例如「本周 · 12月7日 – 12月13日」
+    in-out property <string> range-label;
+
+    in-out property <float> total-keys;
+    /// 按键换算句
+    in-out property <string> keys-line;
+
+    in-out property <[KeyboardKey]> keys;
+    /// 「最常按 空格 · 18.2%」
+    in-out property <string> top-key;
+
+    in-out property <[KeyboardShortcut]> shortcuts;
+    in-out property <[KeyboardHour]> hours;
+    /// 「最忙 21:00–22:00」
+    in-out property <string> peak-hour;
+
+    // 鼠标
+    in-out property <float> clicks;
+    in-out property <string> clicks-detail;
+    in-out property <string> clicks-line;
+    in-out property <float> scroll;
+    in-out property <string> scroll-line;
+    in-out property <float> distance;
+    in-out property <int> distance-decimals;
+    in-out property <string> distance-unit: "m";
+    in-out property <string> distance-line;
+
+    callback period-changed(int);
+}
+
+component ShortcutsCard inherits Card {
+    in property <float> grow;
+
+    title: "常用快捷键";
+    flat: true;
+    spacing: Theme.space-8;
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+
+    for row in KeyboardData.shortcuts: ShortcutRow {
+        shortcut: row;
+        grow: root.grow;
+    }
+    if KeyboardData.shortcuts.length == 0: Label {
+        text: "这段时间还没用过常见的快捷键";
+        style: Theme.caption;
+        color: Theme.text-2;
+        min-height: 96px;
+        horizontal-alignment: center;
+    }
+    Rectangle { vertical-stretch: 1; }
+}
+
+component HoursCard inherits Card {
+    in property <float> grow;
+
+    title: "一天中的敲击";
+    flat: true;
+    spacing: Theme.space-12;
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+
+    if KeyboardData.peak-hour != "": Label {
+        text: KeyboardData.peak-hour;
+        style: Theme.caption;
+        color: Theme.text-2;
+    }
+    HourBars {
+        hours: KeyboardData.hours;
+        grow: root.grow;
+    }
+}
+
+export component KeyboardPage {
+    /// 当前是否显示（不可见时暂停动画）
+    in property <bool> active;
+
+    /// 入场进度：第一次显示有数据的页面时 0 → 1（400ms），之后保持 1（同页只播放一次）
+    property <float> grow: 0;
+    property <bool> ready: root.active && !KeyboardData.loading && KeyboardData.has-data;
+    property <bool> show-data: !KeyboardData.loading && KeyboardData.has-data;
+    animate grow { duration: Theme.move-number; easing: Theme.ease; }
+
+    init => {
+        if (root.ready) { root.grow = 1; }
+    }
+    changed ready => {
+        if (root.ready && root.grow < 1) { root.grow = 1; }
+    }
+
+    // 滚动时指针连续掠过键帽，暂缓悬停效果，否则会不断使整块键盘缓存失效。
+    moving := Timer {
+        running: false;
+        interval: Theme.dur-state;
+        triggered => { self.running = false; }
+    }
+    ScrollView {
+        scrolled => {
+            moving.running = true;
+            moving.restart();
+        }
+        PageHeader {
+            title: "键盘统计";
+            subtitle: KeyboardData.range-label;
+
+            SegmentedControl {
+                items: ["今天", "本周", "本月"];
+                segment-width: 56px;
+                current-index <=> KeyboardData.period;
+                changed(i) => { KeyboardData.period-changed(i); }
+            }
+
+            if root.show-data: VerticalLayout {
+                alignment: center;
+                spacing: 0;
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: Theme.space-4;
+                    TabularNumber {
+                        value: KeyboardData.total-keys * root.grow;
+                        style: Theme.display;
+                        animated: root.grow >= 1;
+                    }
+                    VerticalLayout {
+                        alignment: end;
+                        padding-bottom: Theme.space-8;
+                        Label {
+                            text: "次按键";
+                            style: Theme.body;
+                            color: Theme.text-2;
+                        }
+                    }
+                }
+                Label {
+                    text: KeyboardData.keys-line;
+                    style: Theme.caption;
+                    color: Theme.text-2;
+                    horizontal-alignment: right;
+                }
+            }
+        }
+
+        if !KeyboardData.loading && !KeyboardData.has-data: EmptyState {
+            title: "这段时间键盘很安静";
+            message: "敲几下键盘、动动鼠标，热力图就会一点点亮起来";
+            animate: root.active;
+        }
+
+        if root.show-data: Card {
+            flat: true;
+            spacing: Theme.space-16;
+
+            HorizontalLayout {
+                spacing: Theme.space-8;
+                Label {
+                    text: "按键热力图";
+                    style: Theme.heading;
+                    horizontal-stretch: 1;
+                }
+                KeyboardHeatLegend { }
+            }
+
+            KeyboardHeatmap {
+                // 键盘包含上百个键帽和文字，入场后仅在悬停、尺寸或数据改变时重绘。
+                clip: true;
+                cache-rendering-hint: root.grow >= 1 && self.width <= 4096phx;
+                scrolling: moving.running;
+                keys: KeyboardData.keys;
+                available-width: Layout.content-width;
+                grow: root.grow;
+            }
+
+            HorizontalLayout {
+                spacing: Theme.space-8;
+                Icon {
+                    source: Icons.eye;
+                    size: Theme.icon-size-sm;
+                    color: Theme.text-2;
+                    y: (parent.height - self.height) / 2;
+                }
+                Label {
+                    text: "只统计次数，不记录你输入的内容";
+                    style: Theme.caption;
+                    color: Theme.text-2;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                Label {
+                    text: KeyboardData.top-key;
+                    style: Theme.caption;
+                    color: Theme.text-2;
+                }
+            }
+        }
+
+        if root.show-data && !Layout.compact: HorizontalLayout {
+            spacing: Theme.space-32;
+            ShortcutsCard { grow: root.grow; }
+            HoursCard { grow: root.grow; }
+        }
+        if root.show-data && Layout.compact: ShortcutsCard { grow: root.grow; }
+        if root.show-data && Layout.compact: HoursCard { grow: root.grow; }
+
+        if root.show-data: Card {
+            title: "鼠标";
+            flat: true;
+            spacing: Theme.space-16;
+
+            HorizontalLayout {
+                spacing: Theme.space-20;
+
+                MouseStat {
+                    icon: Icons.mouse-pointer-click;
+                    label: "点击";
+                    value: KeyboardData.clicks;
+                    unit: "次";
+                    detail: KeyboardData.clicks-detail;
+                    line: KeyboardData.clicks-line;
+                    grow: root.grow;
+                }
+                VDivider { }
+                MouseStat {
+                    icon: Icons.mouse;
+                    label: "滚轮";
+                    value: KeyboardData.scroll;
+                    unit: "格";
+                    line: KeyboardData.scroll-line;
+                    grow: root.grow;
+                }
+                VDivider { }
+                MouseStat {
+                    icon: Icons.route;
+                    label: "移动距离";
+                    value: KeyboardData.distance;
+                    decimals: KeyboardData.distance-decimals;
+                    unit: KeyboardData.distance-unit;
+                    line: KeyboardData.distance-line;
+                    grow: root.grow;
+                }
+            }
+        }
+    }
+}

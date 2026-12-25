@@ -1,0 +1,88 @@
+# 发版：推送 v* 标签 → release 构建 → Inno Setup 打包 → 创建 GitHub Release 并上传安装包 → 重新部署官网。
+#
+#   1. 修改根 Cargo.toml 的 [workspace.package] version（或运行 scripts/release.ps1 <版本>）
+#   2. git tag v<版本> && git push origin v<版本>
+#
+# 标签里带 `-`（例如 v0.2.0-beta.1）会发成预发布版本，程序的自动更新和官网都不会使用它。
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: release-${{ github.ref }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 校验标签与 Cargo.toml 版本一致
+        id: ver
+        shell: pwsh
+        run: |
+          $tag = '${{ github.ref_name }}'
+          $ver = $tag -replace '^v', ''
+          $cargo = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if ($cargo -ne $ver) { throw "标签 $tag 与 Cargo.toml 的版本 $cargo 不一致" }
+          "version=$ver" >> $env:GITHUB_OUTPUT
+          "prerelease=$($ver.Contains('-').ToString().ToLower())" >> $env:GITHUB_OUTPUT
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.94"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release
+
+      - name: 准备 Inno Setup 与简体中文语言文件
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          $lang = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\Languages\ChineseSimplified.isl'
+          if (-not (Test-Path $lang)) {
+            Invoke-WebRequest -UseBasicParsing -OutFile installer/ChineseSimplified.isl `
+              -Uri 'https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/ChineseSimplified.isl'
+          }
+
+      - name: 构建并打包
+        shell: pwsh
+        run: ./scripts/package.ps1
+
+      - name: 计算校验和
+        id: files
+        shell: pwsh
+        run: |
+          $setup = "dist/Echo-Setup-${{ steps.ver.outputs.version }}.exe"
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          "$hash  $(Split-Path $setup -Leaf)" | Out-File -Encoding ascii dist/SHA256SUMS.txt
+          "setup=$setup" >> $env:GITHUB_OUTPUT
+
+      - name: 创建 Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ghArgs = @('release', 'create', '${{ github.ref_name }}',
+                    '${{ steps.files.outputs.setup }}', 'dist/SHA256SUMS.txt',
+                    '--title', 'Echo ${{ steps.ver.outputs.version }}', '--generate-notes', '--verify-tag')
+          if ('${{ steps.ver.outputs.prerelease }}' -eq 'true') { $ghArgs += '--prerelease' }
+          gh @ghArgs
+
+      - name: 重新部署官网（更新下载链接）
+        if: steps.ver.outputs.prerelease == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run site.yml --ref main

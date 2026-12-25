@@ -1,0 +1,84 @@
+// 屏幕使用页的数据与回调（Rust：`ui.global::<ScreenData>()`，见 src/pages/screen.rs）。
+// 单独成文件，页面的各个部件（screen-parts / screen-detail）都能 import，而不会循环引用。
+
+import { TimelineSegment } from "../components/timeline.slint";
+import { ScreenTick, ScreenSimpleBar, ScreenBar, ScreenLegendItem } from "../components/screen-charts.slint";
+import { ScreenHeatCell, ScreenAppRow } from "../components/screen-calendar.slint";
+
+export { ScreenTick, ScreenSimpleBar, ScreenBar, ScreenLegendItem, ScreenHeatCell, ScreenAppRow }
+export { ScreenBarSeg } from "../components/screen-charts.slint";
+
+/// 汇总里的一个小数字（日均 / 最长连续专注 / 最常用）。
+export struct ScreenStat { label: string, value: string, sub: string }
+
+/// 单个应用详情。
+export struct ScreenDetail {
+    app: ScreenAppRow,
+    loading: bool,
+    has-data: bool,
+    total: string,
+    share: string,
+    first-seen: string,
+    first-seen-sub: string,
+    longest: string,
+    longest-sub: string,
+    daily-title: string,
+    daily: [ScreenSimpleBar],
+    hourly: [ScreenSimpleBar],
+}
+
+export global ScreenData {
+    /// 第一次查询回来之前为 true（不显示空状态，避免闪一下）
+    in-out property <bool> loading: true;
+
+    // ---------------------------------------------------------------- 期间
+    /// 0 = 日，1 = 周，2 = 月
+    in-out property <int> mode: 1;
+    /// 「12月8日 – 12月14日」
+    in-out property <string> period-label;
+    /// 期间包含今天（不显示「回到今天」）
+    in-out property <bool> is-current: true;
+    /// 还能往后翻（不能翻到未来）
+    in-out property <bool> can-next;
+
+    // ---------------------------------------------------------------- 汇总
+    in-out property <bool> has-data;
+    in-out property <string> total-caption;
+    in-out property <int> total-hours;
+    in-out property <int> total-minutes;
+    /// 中性的环比文字（空串不显示）
+    in-out property <string> compare;
+    in-out property <ScreenStat> stat-a;
+    in-out property <ScreenStat> stat-b;
+
+    // ---------------------------------------------------------------- 主图
+    in-out property <[TimelineSegment]> timeline;
+    in-out property <[ScreenTick]> hour-ticks;
+    in-out property <[ScreenSimpleBar]> hourly;
+    /// 「现在」在日视图时间轴上的位置（0–1），不是今天时为 -1
+    in-out property <float> now-at: -1;
+    in-out property <[ScreenBar]> bars;
+    in-out property <[ScreenTick]> y-ticks;
+    in-out property <[ScreenHeatCell]> heat;
+    in-out property <[ScreenLegendItem]> legend;
+
+    // ---------------------------------------------------------------- 应用表格 / 详情
+    in-out property <[ScreenAppRow]> apps;
+    /// 期间内的应用总数（`apps` 收起时只有前几个）
+    in-out property <int> app-count;
+    in-out property <bool> show-all;
+    in-out property <bool> detail-open;
+    in-out property <ScreenDetail> detail;
+
+    callback select-mode(index: int);
+    callback prev();
+    callback next();
+    callback go-today();
+    /// 月视图点了第几格（跳到那天的日视图）
+    callback open-day(index: int);
+    callback open-app(app-id: int);
+    callback close-app();
+    callback toggle-all();
+    /// 0 = 周报，1 = 月报，2 = 年度回响（进入报告页）
+    callback open-report(kind: int);
+}

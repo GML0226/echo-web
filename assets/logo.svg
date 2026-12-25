@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <!-- 侧边栏 Logo（32px）：奶油色圆角方块里露出波波的脸 -->
+  <defs>
+    <clipPath id="tile"><rect x="0" y="0" width="32" height="32" rx="8"/></clipPath>
+  </defs>
+  <rect x="0" y="0" width="32" height="32" rx="8" fill="#FFF1E4"/>
+  <g clip-path="url(#tile)">
+    <path d="M16 11 C15 9.4 15.8 8.2 17 7.2 C18.2 6.2 17.8 4.6 16.2 4.4" fill="none" stroke="#3A2A28" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M16 11 C15 9.4 15.8 8.2 17 7.2 C18.2 6.2 17.8 4.6 16.2 4.4" fill="none" stroke="#FF8A4C" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M2.5 36 C2.5 20 8.5 10.2 16 10.2 C23.5 10.2 29.5 20 29.5 36 Z" fill="#FF8A4C" stroke="#3A2A28" stroke-width="1.6" stroke-linejoin="round"/>
+    <ellipse cx="9.4" cy="22.6" rx="2" ry="1.2" fill="#FF9EAA"/>
+    <ellipse cx="22.6" cy="22.6" rx="2" ry="1.2" fill="#FF9EAA"/>
+    <ellipse cx="12.3" cy="19.2" rx="1.5" ry="2" fill="#2D2A32"/>
+    <ellipse cx="19.7" cy="19.2" rx="1.5" ry="2" fill="#2D2A32"/>
+    <circle cx="11.8" cy="18.4" r="0.5" fill="#FFFFFF"/>
+    <circle cx="19.2" cy="18.4" r="0.5" fill="#FFFFFF"/>
+    <path d="M14.6 22.4 Q16 23.8 17.4 22.4" fill="none" stroke="#3A2A28" stroke-width="1" stroke-linecap="round"/>
+  </g>
+  <rect x="0.5" y="0.5" width="31" height="31" rx="7.5" fill="none" stroke="#3A2A28" stroke-width="1"/>
+</svg>

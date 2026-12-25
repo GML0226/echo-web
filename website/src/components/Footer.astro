@@ -1,0 +1,125 @@
+---
+import Icon from "./Icon.astro";
+import { dicts, type Lang } from "../i18n";
+import { url, REPO, RELEASES, DOWNLOAD, ISSUES } from "../lib/site";
+import logo from "../../../design/icons/app-icon-small.svg?raw";
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const t = dicts[lang];
+const f = t.footer;
+const other: Lang = lang === "zh" ? "en" : "zh";
+const home = url(t.path);
+const brandSvg = logo.replace("<svg", '<svg aria-hidden="true" width="28" height="28"');
+---
+
+<footer class="footer">
+  <div class="wrap">
+    <div class="top">
+      <div class="brand-col">
+        <a class="brand" href={home}><span set:html={brandSvg} />Echo</a>
+        <p class="slogan">{f.slogan}</p>
+      </div>
+      <nav class="cols" aria-label="Footer">
+        <div>
+          <p class="col-title">{f.product}</p>
+          <a href={DOWNLOAD} rel="noopener">{f.links.download}</a>
+          <a href={`${home}#features`}>{t.nav.features}</a>
+          <a href={`${home}#privacy`}>{t.nav.privacy}</a>
+          <a href={`${home}#faq`}>{t.nav.faq}</a>
+        </div>
+        <div>
+          <p class="col-title">{f.project}</p>
+          <a href={REPO} rel="noopener">{f.links.source}</a>
+          <a href={RELEASES} rel="noopener">{f.links.releases}</a>
+          <a href={ISSUES} rel="noopener">{f.links.issues}</a>
+          <a href={url(dicts[other].path)} lang={dicts[other].htmlLang} data-lang-link>{t.langSwitch}</a>
+        </div>
+      </nav>
+    </div>
+    <div class="bottom">
+      <span>{f.copyright}</span>
+      <span class="dot" />
+      <span>{f.built}</span>
+      <span class="dot" />
+      <span>Icons: Lucide (ISC)</span>
+      <a class="gh" href={REPO} rel="noopener" aria-label="GitHub"><Icon name="github" size={18} /></a>
+    </div>
+  </div>
+</footer>
+
+<style>
+  .footer {
+    margin-top: 40px;
+    padding: 64px 0 40px;
+    border-top: 1px solid var(--border);
+  }
+  .top {
+    display: flex;
+    justify-content: space-between;
+    gap: 48px;
+    flex-wrap: wrap;
+  }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 18px;
+    font-weight: 700;
+  }
+  .slogan {
+    margin-top: 14px;
+    font-size: 15px;
+    color: var(--text-2);
+    max-width: 320px;
+  }
+  .cols {
+    display: flex;
+    gap: 72px;
+  }
+  .cols div {
+    display: grid;
+    gap: 10px;
+    align-content: start;
+  }
+  .col-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-3);
+    margin-bottom: 4px;
+  }
+  .cols a {
+    font-size: 15px;
+    color: var(--text-2);
+    transition: color var(--dur-micro) var(--ease);
+  }
+  .cols a:hover {
+    color: var(--text);
+  }
+  .bottom {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 56px;
+    padding-top: 20px;
+    border-top: 1px solid var(--border);
+    font-size: 13px;
+    color: var(--text-3);
+  }
+  .dot {
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: var(--text-3);
+  }
+  .gh {
+    margin-left: auto;
+    color: var(--text-2);
+  }
+  .gh:hover {
+    color: var(--text);
+  }
+</style>

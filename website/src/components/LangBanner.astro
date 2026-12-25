@@ -1,0 +1,41 @@
+---
+// 浏览器语言和当前页面不一致时，顶部显示一条可关闭的提示（用另一种语言写），不自动跳转。
+import Icon from "./Icon.astro";
+import { dicts, type Lang } from "../i18n";
+import { url } from "../lib/site";
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const other = dicts[lang === "zh" ? "en" : "zh"];
+---
+
+<div class="lang-banner" data-lang-banner hidden lang={other.htmlLang}>
+  <div class="wrap in">
+    <Icon name="globe" size={16} />
+    <span>{other.langBanner}</span>
+    <a class="link" href={url(other.path)} data-lang-link>{other.langBannerGo}<Icon name="arrow-right" size={14} /></a>
+    <button class="icon-btn close" data-lang-close aria-label={other.langBannerClose}><Icon name="x" size={16} /></button>
+  </div>
+</div>
+
+<style>
+  .lang-banner {
+    background: var(--accent-soft);
+    border-bottom: 1px solid var(--border);
+    font-size: 14px;
+  }
+  .in {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 44px;
+    color: var(--text);
+  }
+  .close {
+    margin-left: auto;
+    width: 28px;
+    height: 28px;
+  }
+</style>

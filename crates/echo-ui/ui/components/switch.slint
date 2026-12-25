@@ -1,0 +1,162 @@
+// 开关（36×20，全圆角）与分段控件。
+
+import { Theme } from "../theme.slint";
+import { Label, FocusRing, KeyboardFocus } from "basics.slint";
+
+/// 开关：关闭 border-strong 底，开启 accent 底，白色圆点，切换 150ms。
+///
+/// ```slint
+/// Switch { checked: NotificationsData.sedentary; toggled(on) => { NotificationsData.set-sedentary(on); } }
+/// ```
+export component Switch {
+    in-out property <bool> checked;
+    in property <bool> enabled: true;
+    in property <string> accessible-name;
+    callback toggled(checked: bool);
+
+    width: 40px;
+    height: 24px;
+    opacity: root.enabled ? 1 : Theme.disabled-opacity;
+
+    accessible-role: switch;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-label: root.accessible-name;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.toggle(); }
+
+    function toggle() {
+        if (!root.enabled) { return; }
+        root.checked = !root.checked;
+        root.toggled(root.checked);
+    }
+
+    track := Rectangle {
+        border-radius: self.height / 2;
+        background: root.checked
+            ? (ta.has-hover && root.enabled ? Theme.accent-hover : Theme.accent)
+            : Theme.border-strong;
+        animate background { duration: Theme.dur-fast; easing: Theme.ease; }
+    }
+
+    knob := Rectangle {
+        // 按下时圆点稍微拉长，松开回弹（仍是减速曲线，不弹跳）
+        property <length> stretch: ta.pressed && root.enabled ? 4px : 0px;
+        width: 18px + self.stretch;
+        height: 18px;
+        y: 3px;
+        x: root.checked ? root.width - self.width - 3px : 3px;
+        border-radius: self.height / 2;
+        background: Theme.white;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-blur: 2px;
+        drop-shadow-color: Theme.shadow-pop-2.color;
+        animate x, width { duration: Theme.move-fast; easing: Theme.ease; }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.toggle(); }
+    }
+
+    focus := KeyboardFocus {
+        enabled: root.enabled;
+        activated => { root.toggle(); }
+    }
+
+    FocusRing { show: focus.show-ring; radius: root.height / 2; }
+}
+
+/// 分段控件：surface-2 底、圆角 8、内边距 2；选中块 raised 底、圆角 6、shadow-card，滑动 200ms。
+///
+/// ```slint
+/// SegmentedControl {
+///     items: ["日", "周", "月"];
+///     segment-width: 56px;
+///     current-index <=> ScreenData.range;
+///     changed(i) => { ScreenData.range-changed(i); }
+/// }
+/// ```
+export component SegmentedControl {
+    in property <[string]> items;
+    in-out property <int> current-index;
+    /// 每段等宽
+    in property <length> segment-width: 64px;
+    in property <bool> enabled: true;
+    callback changed(index: int);
+
+    property <length> pad: 3px;
+
+    width: root.items.length * root.segment-width + 2 * root.pad;
+    height: Theme.control-height + 2px;
+    opacity: root.enabled ? 1 : Theme.disabled-opacity;
+
+    accessible-role: tab-list;
+
+    function select(i: int) {
+        if (!root.enabled || i < 0 || i >= root.items.length || i == root.current-index) { return; }
+        root.current-index = i;
+        root.changed(i);
+    }
+
+    Rectangle {
+        background: Theme.surface-2;
+        border-radius: Theme.radius-md;
+    }
+
+    thumb := Rectangle {
+        x: root.pad + max(0, root.current-index) * root.segment-width;
+        y: root.pad;
+        width: root.segment-width;
+        height: root.height - 2 * root.pad - 2px;
+        visible: root.current-index >= 0 && root.current-index < root.items.length;
+        border-radius: Theme.radius-md - 2px;
+        background: Theme.raised;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-offset-y: 2px;
+        drop-shadow-blur: 0px;
+        drop-shadow-color: Theme.border-strong;
+        animate x { duration: Theme.move-state; easing: Theme.ease; }
+    }
+
+    for item[i] in root.items: Rectangle {
+        x: root.pad + i * root.segment-width;
+        y: root.pad;
+        width: root.segment-width;
+        height: root.height - 2 * root.pad;
+
+        accessible-role: tab;
+        accessible-label: item;
+        accessible-item-selected: i == root.current-index;
+        accessible-item-index: i;
+        accessible-action-default => { root.select(i); }
+
+        seg-ta := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: i == root.current-index ? default : pointer;
+            clicked => { root.select(i); }
+        }
+
+        Label {
+            width: parent.width;
+            height: parent.height - 2px;
+            horizontal-alignment: center;
+            text: item;
+            style: i == root.current-index ? Theme.body-strong : Theme.body;
+            color: i == root.current-index || seg-ta.has-hover ? Theme.text : Theme.text-2;
+            animate color { duration: Theme.dur-micro; easing: Theme.ease; }
+        }
+    }
+
+    focus := KeyboardFocus {
+        enabled: root.enabled;
+        arrow(delta) => {
+            root.select(root.current-index + delta);
+            true
+        }
+    }
+
+    FocusRing { show: focus.show-ring; radius: Theme.radius-md; }
+}

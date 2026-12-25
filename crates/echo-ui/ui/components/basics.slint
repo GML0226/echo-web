@@ -1,0 +1,106 @@
+// 最基础的几个积木：Label / Icon / Divider / FocusRing / KeyboardFocus。
+
+import { Theme, TextStyle } from "../theme.slint";
+
+/// 按 Theme 文字层级排版的文本。
+///
+/// ```slint
+/// Label { text: "卡片标题"; style: Theme.heading; }
+/// Label { text: "说明文字"; style: Theme.caption; color: Theme.text-2; }
+/// ```
+export component Label inherits Text {
+    in property <TextStyle> style: Theme.body;
+    font-size: root.style.size;
+    font-weight: root.style.weight;
+    color: Theme.text;
+    vertical-alignment: center;
+    min-height: root.style.line-height;
+}
+
+/// 单色线性图标（Lucide SVG）。默认 20px、`text-2` 色；小尺寸场景用 16px。
+///
+/// ```slint
+/// Icon { source: Icons.house; color: selected ? Theme.accent-strong : Theme.text-2; }
+/// ```
+export component Icon inherits Image {
+    in property <length> size: Theme.icon-size;
+    in property <brush> color: Theme.text-2;
+    width: root.size;
+    height: root.size;
+    colorize: root.color;
+    image-fit: contain;
+    accessible-role: none;
+}
+
+/// 1px 横向分割线（放在 VerticalLayout 里会自动铺满宽度）。
+export component Divider inherits Rectangle {
+    background: Theme.border;
+    height: 1px;
+}
+
+/// 1px 竖向分割线。
+export component VDivider inherits Rectangle {
+    background: Theme.border;
+    width: 1px;
+}
+
+/// 焦点环：2px 强调色，向外偏移 2px。放在可聚焦控件里（不要放进布局，它会铺满父元素），
+/// `show` 绑定 KeyboardFocus 的 `show-ring`。
+export component FocusRing {
+    in property <bool> show;
+    /// 控件自身的圆角
+    in property <length> radius: Theme.radius-md;
+    Rectangle {
+        x: -4px;
+        y: -4px;
+        width: root.width + 8px;
+        height: root.height + 8px;
+        border-width: 2px;
+        border-color: Theme.accent;
+        border-radius: root.radius + 4px;
+        visible: root.show;
+    }
+}
+
+/// 可聚焦控件的键盘焦点处理：
+/// - 只有 Tab 键导航得到的焦点才显示焦点环（鼠标点击不显示）；
+/// - 空格 / 回车触发 `activated`。
+///
+/// 用法：放在控件里（不要放进布局），`FocusRing { show: focus.show-ring; }`。
+export component KeyboardFocus inherits FocusScope {
+    // 这个焦点层通常覆盖在 TouchArea 上。鼠标事件交给下方控件，避免首次点击只获得焦点。
+    focus-on-click: false;
+    /// 是否应该显示焦点环
+    out property <bool> show-ring: self.has-focus && self.from-keyboard;
+    property <bool> from-keyboard;
+    callback activated();
+    /// 方向键，供分段控件、下拉框等使用。返回 accept 表示已处理。
+    callback arrow(delta: int) -> bool;
+
+    focus-gained(reason) => {
+        self.from-keyboard = reason == FocusReason.tab-navigation;
+    }
+    focus-lost(reason) => {
+        self.from-keyboard = false;
+    }
+    key-pressed(event) => {
+        if (event.modifiers.control || event.modifiers.alt || event.modifiers.meta) {
+            return reject;
+        }
+        if (event.text == " " || event.text == Key.Return) {
+            // 键盘激活时保持焦点环可见
+            self.from-keyboard = true;
+            root.activated();
+            return accept;
+        }
+        if (event.text == Key.LeftArrow || event.text == Key.UpArrow) {
+            self.from-keyboard = true;
+            return root.arrow(-1) ? accept : reject;
+        }
+        if (event.text == Key.RightArrow || event.text == Key.DownArrow) {
+            self.from-keyboard = true;
+            return root.arrow(1) ? accept : reject;
+        }
+        reject
+    }
+}

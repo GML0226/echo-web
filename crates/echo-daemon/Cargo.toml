@@ -1,0 +1,29 @@
+[package]
+name = "echo-daemon"
+description = "Echo 后台采集、托盘与提醒（EchoDaemon.exe）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "EchoDaemon"
+path = "src/main.rs"
+
+[dependencies]
+echo-core.workspace = true
+windows-sys = { workspace = true, features = ["Win32_Storage_Packaging_Appx"] }
+# WinRT 通知和媒体播放状态
+windows = { workspace = true, features = ["Win32_System_WinRT", "Media_Control"] }
+tungstenite.workspace = true
+serde_json.workspace = true
+
+[build-dependencies]
+# 把 exe 图标、托盘图标和版本信息编译进资源（调用 Windows SDK 的 rc.exe）
+embed-resource = "3"
+
+[lints]
+workspace = true

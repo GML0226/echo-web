@@ -1,0 +1,55 @@
+// 时间色带只画一行物理像素，拉伸到轨道高度。滚动和入场动画只移动、裁剪已有的图像。
+import { Theme } from "../theme.slint";
+import { Tooltip } from "tooltip.slint";
+
+export struct TimelineSegment { start: float, end: float, app-id: int, tip: string }
+
+export global Timeline {
+    pure callback draw([TimelineSegment], [color], int, float) -> image;
+    pure callback hit-test([TimelineSegment], float, float) -> TimelineSegment;
+}
+
+export component TimelineTrack inherits Rectangle {
+    in property <[TimelineSegment]> segments;
+    in property <float> grow: 1;
+    in property <length> hit-pad;
+    in property <length> radius;
+
+    band := Rectangle {
+        y: root.hit-pad;
+        height: root.height - 2 * root.hit-pad;
+        background: Theme.surface-2;
+        border-radius: root.radius;
+        clip: true;
+        Rectangle {
+            x: 0;
+            width: band.width * root.grow;
+            height: band.height;
+            clip: true;
+            Image {
+                x: 0;
+                width: band.width;
+                height: band.height;
+                image-fit: fill;
+                image-rendering: pixelated;
+                source: Timeline.draw(root.segments, Theme.data, round(band.width / 1phx), 1px / 1phx);
+            }
+        }
+        @children
+    }
+
+    // 整条轨道只需要一个鼠标区域和一个延时提示。
+    hit := TouchArea { }
+    property <TimelineSegment> hovered: hit.has-hover && root.width > 0px
+        ? Timeline.hit-test(root.segments, hit.mouse-x / root.width, 3px / root.width)
+        : { start: 0, end: 0, app-id: 0, tip: "" };
+    changed hovered => { tip.reset(); }
+    tip := Tooltip {
+        x: root.hovered.start * root.width;
+        y: 0;
+        width: (root.hovered.end - root.hovered.start) * root.width;
+        height: root.height;
+        active: hit.has-hover;
+        text: root.hovered.tip;
+    }
+}

@@ -1,0 +1,7 @@
+An app icon concept sheet for a desktop app named "Echo", whose mascot is Bobo (the flat, hand-drawn apricot-orange blob with ink outline, wavy tuft and two belly arc lines, as in the reference).
+
+Layout: landscape 3:2, warm off-white paper background #FAF6EF, the SAME icon at four sizes left to right (large ~512px, 256px, 64px, 32px), plus on the far right a simplified 16px tray-icon version enlarged so it is visible. Small label under each: "512", "256", "64", "32", "16 tray".
+
+Icon design: a rounded-square (squircle) tile in solid warm cream #FFF1E4 with a 1.5px ink #2D2A32 hand-drawn outline. Centered on it, Bobo's front body and face, simplified (bold ink outline, flat apricot #FF8A4C fill, one flat darker shade #E86A35, two dot eyes, blush, wavy tuft), with two small ink arc strokes "( )" on each side like sound waves. Flat colors only: NO gradients, NO gloss, NO glow, NO 3D, NO blue or purple.
+At 32px and 64px simplify further (drop belly lines, keep eyes and tuft).
+The 16px tray version: just Bobo's orange round silhouette with two ink dot eyes and the tuft, bold outline, no tile.

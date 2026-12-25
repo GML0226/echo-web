@@ -1,0 +1,451 @@
+// 通知管理页（DESIGN 11.4）。左栏「提醒」「仪式」「免打扰」三个分组，右栏「预览」+「最近的提醒」；
+// 窗口较窄（Layout.compact）时右栏移到下方。数据和回调放在 `NotificationsData`，
+// Rust 侧在 src/pages/notifications.rs 的 `setup()` 里接线。
+
+import { Theme, Layout } from "../theme.slint";
+import { ScrollView, PageHeader, Card, Label, Dropdown, Switch, IconButton, Icons, Chip, BoboPose } from "../components.slint";
+import { CardFace } from "../card/card.slint";
+import { AppPicker, AppBadge } from "settings-parts.slint";
+import { NotifRow, SubRow, ToastMock, NotifRecent, RecentRow } from "notifications-parts.slint";
+
+export { NotifRecent }
+
+/// 一条应用额度。
+export struct NotifLimit {
+    exe: string,
+    label: string,
+    initial: string,
+    app-id: int,
+    /// 在 `limit-options` 里的序号（-1 = 配置里是别的值，显示 `minutes-text`）
+    minutes-index: int,
+    minutes-text: string,
+    enabled: bool,
+}
+
+/// 右栏预览。
+export struct NotifPreview {
+    /// true：仪式卡片的缩小版；false：Toast
+    card: bool,
+    pose: BoboPose,
+    title: string,
+    body: string,
+    /// Toast 的按钮
+    buttons: [string],
+    /// 卡片的主按钮 / 文字按钮
+    button: string,
+    link: string,
+    /// 预览上方的状态标签（「已关闭」「推迟中」），空则不显示
+    badge: string,
+    /// 预览下方的说明
+    note: string,
+}
+
+/// 通知管理页的数据与回调（Rust：`ui.global::<NotificationsData>()`）。
+///
+/// 开关和下拉框用统一的 key：sedentary / eye / late / limits / morning / recap / wrapup / weekly /
+/// milestone / fullscreen / defer / focus / quiet / quiet-start / quiet-end。
+export global NotificationsData {
+    /// 首次加载数据前为 true
+    in-out property <bool> loading;
+    /// 右栏正在预览的项
+    in-out property <string> selected: "sedentary";
+    /// 当前展开的项（同一时刻最多一个）
+    in-out property <string> expanded;
+
+    // ---- 提醒
+    in property <bool> sedentary-on;
+    in property <string> sedentary-desc;
+    in-out property <int> sedentary-index;
+    in property <[string]> sedentary-options;
+    in property <bool> eye-on;
+    in property <bool> late-on;
+    in property <string> late-desc;
+    in-out property <int> late-index;
+    in property <[string]> late-options;
+    in property <[NotifLimit]> limits;
+    in property <[string]> limit-options;
+
+    // ---- 仪式
+    in property <bool> morning-on;
+    in property <bool> recap-on;
+    in property <bool> wrapup-on;
+    in property <string> wrapup-desc;
+    in-out property <int> wrapup-index;
+    in property <[string]> wrapup-options;
+    in property <bool> weekly-on;
+    in property <bool> milestone-on;
+
+    // ---- 免打扰
+    in property <bool> fullscreen-on;
+    in-out property <int> defer-index;
+    in property <[string]> defer-options;
+    in property <bool> focus-on;
+    in property <bool> quiet-on;
+    in property <string> quiet-desc;
+    in-out property <int> quiet-start-index;
+    in-out property <int> quiet-end-index;
+    in property <[string]> quiet-options;
+
+    // ---- 右栏
+    in property <NotifPreview> preview;
+    in property <[NotifRecent]> recent;
+
+    callback select(key: string);
+    callback set-switch(key: string, on: bool);
+    callback set-option(key: string, index: int);
+    callback add-limit(exe: string);
+    callback remove-limit(exe: string);
+    callback set-limit-minutes(exe: string, index: int);
+    callback set-limit-enabled(exe: string, on: bool);
+}
+
+/// 点行：选中预览；有参数的项同时展开 / 收起。
+component Row inherits NotifRow {
+    in property <string> key;
+    selected: NotificationsData.selected == root.key;
+    expanded: root.expandable && NotificationsData.expanded == root.key;
+    clicked => {
+        NotificationsData.selected = root.key;
+        NotificationsData.select(root.key);
+        if (root.expandable) {
+            NotificationsData.expanded = NotificationsData.expanded == root.key ? "" : root.key;
+        }
+    }
+    toggled(on) => {
+        NotificationsData.selected = root.key;
+        NotificationsData.set-switch(root.key, on);
+    }
+}
+
+component OptionDropdown inherits Dropdown {
+    in property <string> key;
+    width: 128px;
+    selected(i) => { NotificationsData.set-option(root.key, i); }
+}
+
+component LimitRow {
+    in property <NotifLimit> item;
+
+    min-height: 40px;
+    HorizontalLayout {
+        spacing: Theme.space-12;
+        cross-axis-alignment: center;
+        AppBadge { app-id: root.item.app-id; label: root.item.initial; }
+        Label { horizontal-stretch: 1; text: root.item.label; overflow: elide; }
+        Dropdown {
+            width: 112px;
+            items: NotificationsData.limit-options;
+            current-index: root.item.minutes-index;
+            placeholder: root.item.minutes-text;
+            selected(i) => { NotificationsData.set-limit-minutes(root.item.exe, i); }
+        }
+        Switch {
+            checked: root.item.enabled;
+            accessible-name: root.item.label;
+            toggled(on) => { NotificationsData.set-limit-enabled(root.item.exe, on); }
+        }
+        IconButton {
+            icon: Icons.trash-2;
+            tooltip: "移除";
+            clicked => { NotificationsData.remove-limit(root.item.exe); }
+        }
+    }
+}
+
+component PreviewCard inherits Card {
+    flat: true;
+    in property <bool> active;
+    property <NotifPreview> p: NotificationsData.preview;
+
+    title: "预览";
+
+    Rectangle {
+        height: 340px;
+        border-radius: Theme.radius-lg;
+        background: Theme.surface-2;
+        clip: true;
+
+        if !root.p.card: ToastMock {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: min(392px, parent.width - 2 * Theme.space-16);
+            pose: root.p.pose;
+            title: root.p.title;
+            body: root.p.body;
+            buttons: root.p.buttons;
+            animate: root.active;
+            opacity: root.p.badge != "" ? 0.6 : 1;
+        }
+        if root.p.card: Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 252px;
+            height: 294px;
+            border-radius: Theme.radius-xl;
+            border-width: 1px;
+            border-color: Theme.border;
+            background: Theme.surface;
+            clip: true;
+            opacity: root.p.badge != "" ? 0.6 : 1;
+            drop-shadow-offset-y: Theme.shadow-pop.y;
+            drop-shadow-blur: Theme.shadow-pop.blur;
+            drop-shadow-color: Theme.shadow-pop.color;
+            CardFace {
+                mini: true;
+                pose: root.p.pose;
+                title: root.p.title;
+                body: root.p.body;
+                button-text: root.p.button;
+                link-text: root.p.link;
+                animate: root.active;
+            }
+        }
+        if root.p.badge != "": Chip {
+            x: Theme.space-12;
+            y: Theme.space-12;
+            text: root.p.badge;
+        }
+    }
+    Label {
+        text: root.p.note;
+        style: Theme.caption;
+        color: Theme.text-2;
+        wrap: word-wrap;
+    }
+}
+
+component RecentCard inherits Card {
+    flat: true;
+    title: "最近的提醒";
+    spacing: Theme.space-4;
+    for r in NotificationsData.recent: RecentRow { item: r; }
+    if NotificationsData.recent.length == 0: Label {
+        text: "还没有发出过提醒";
+        style: Theme.caption;
+        color: Theme.text-2;
+    }
+}
+
+component RemindersCard inherits Card {
+    flat: true;
+    title: "提醒";
+    spacing: 2px;
+
+    Row {
+        key: "sedentary";
+        icon: Icons.coffee;
+        title: "久坐";
+        description: NotificationsData.sedentary-desc;
+        checked: NotificationsData.sedentary-on;
+        expandable: true;
+        SubRow {
+            label: "连续活跃多久后提醒";
+            OptionDropdown {
+                key: "sedentary";
+                items: NotificationsData.sedentary-options;
+                current-index: NotificationsData.sedentary-index;
+            }
+        }
+    }
+    Row {
+        key: "eye";
+        icon: Icons.eye;
+        title: "护眼 20-20-20";
+        description: "每 20 分钟，看 6 米外的地方 20 秒";
+        checked: NotificationsData.eye-on;
+    }
+    Row {
+        key: "late";
+        icon: Icons.moon;
+        title: "深夜";
+        description: NotificationsData.late-desc;
+        checked: NotificationsData.late-on;
+        expandable: true;
+        SubRow {
+            label: "过了这个时间仍在使用时提醒";
+            OptionDropdown {
+                key: "late";
+                items: NotificationsData.late-options;
+                current-index: NotificationsData.late-index;
+            }
+        }
+    }
+    Row {
+        key: "limits";
+        icon: Icons.timer;
+        title: "应用额度";
+        description: "给应用设每日上限，到 80% 和 100% 各提醒一次";
+        has-switch: false;
+        badge: NotificationsData.limits.length > 0 ? NotificationsData.limits.length + " 个应用" : "";
+        expandable: true;
+        for l in NotificationsData.limits: LimitRow { item: l; }
+        HorizontalLayout {
+            alignment: space-between;
+            cross-axis-alignment: center;
+            Label {
+                text: NotificationsData.limits.length == 0 ? "还没有设置额度" : "上限按一天的起点重新计算";
+                style: Theme.caption;
+                color: Theme.text-2;
+            }
+            AppPicker {
+                for-limits: true;
+                picked(exe) => { NotificationsData.add-limit(exe); }
+            }
+        }
+    }
+}
+
+component RitualsCard inherits Card {
+    flat: true;
+    title: "仪式";
+    spacing: 2px;
+
+    Row {
+        key: "morning";
+        icon: Icons.sun;
+        title: "早安";
+        description: "每天第一次开机或解锁时，打个招呼";
+        checked: NotificationsData.morning-on;
+        expandable: true;
+        SubRow {
+            label: "昨天没有收工时，在早安里补上昨天的回顾";
+            Switch {
+                checked: NotificationsData.recap-on;
+                accessible-name: "补上昨天的回顾";
+                toggled(on) => { NotificationsData.set-switch("recap", on); }
+            }
+        }
+    }
+    Row {
+        key: "wrapup";
+        icon: Icons.bed;
+        title: "收工";
+        description: NotificationsData.wrapup-desc;
+        checked: NotificationsData.wrapup-on;
+        expandable: true;
+        SubRow {
+            label: "过了这个时间，第一次锁屏时出现";
+            OptionDropdown {
+                key: "wrapup";
+                items: NotificationsData.wrapup-options;
+                current-index: NotificationsData.wrapup-index;
+            }
+        }
+    }
+    Row {
+        key: "weekly";
+        icon: Icons.file-text;
+        title: "周一回响";
+        description: "周一的早安卡片附带上周的周报";
+        checked: NotificationsData.weekly-on;
+    }
+    Row {
+        key: "milestone";
+        icon: Icons.trophy;
+        title: "里程碑";
+        description: "相处 100 天、按键 100 万次这样的日子";
+        checked: NotificationsData.milestone-on;
+    }
+}
+
+component DndCard inherits Card {
+    flat: true;
+    title: "免打扰";
+    spacing: 2px;
+
+    Row {
+        key: "fullscreen";
+        icon: Icons.monitor;
+        title: "全屏和演示时推迟";
+        description: "看视频、玩游戏、放幻灯片时先不打扰，结束后再提醒";
+        checked: NotificationsData.fullscreen-on;
+        expandable: true;
+        SubRow {
+            label: "最多推迟多久，过期就不再提醒";
+            OptionDropdown {
+                key: "defer";
+                items: NotificationsData.defer-options;
+                current-index: NotificationsData.defer-index;
+            }
+        }
+    }
+    Row {
+        key: "focus";
+        icon: Icons.bell-off;
+        title: "遵从系统专注模式";
+        description: "Windows 开着专注或勿扰时，提醒只进通知中心";
+        checked: NotificationsData.focus-on;
+    }
+    Row {
+        key: "quiet";
+        icon: Icons.clock;
+        title: "安静时段";
+        description: NotificationsData.quiet-desc;
+        checked: NotificationsData.quiet-on;
+        expandable: true;
+        SubRow {
+            label: "开始";
+            OptionDropdown {
+                key: "quiet-start";
+                items: NotificationsData.quiet-options;
+                current-index: NotificationsData.quiet-start-index;
+            }
+        }
+        SubRow {
+            label: "结束";
+            OptionDropdown {
+                key: "quiet-end";
+                items: NotificationsData.quiet-options;
+                current-index: NotificationsData.quiet-end-index;
+            }
+        }
+    }
+}
+
+export component NotificationsPage {
+    /// 当前是否显示（不可见时暂停动画）
+    in property <bool> active;
+
+    ScrollView {
+        PageHeader {
+            title: "通知管理";
+            subtitle: "选中提醒可查看预览，点击箭头调整规则";
+        }
+
+        // 两栏；窗口较窄时右栏移到下方
+        cols := Rectangle {
+            property <bool> stacked: Layout.compact;
+            property <length> gap: Theme.space-32;
+            property <length> side-width: self.stacked ? self.width : clamp(self.width * 0.39, 380px, 540px);
+
+            height: self.stacked
+                ? left.preferred-height + self.gap + right.preferred-height
+                : max(left.preferred-height, right.preferred-height);
+
+            left := VerticalLayout {
+                x: 0;
+                y: 0;
+                width: cols.stacked ? cols.width : cols.width - cols.side-width - cols.gap;
+                height: self.preferred-height;
+                spacing: Theme.space-24;
+                alignment: start;
+
+                RemindersCard { }
+                RitualsCard { }
+                DndCard { }
+            }
+
+            right := VerticalLayout {
+                x: cols.stacked ? 0 : cols.width - cols.side-width;
+                y: cols.stacked ? left.height + cols.gap : 0;
+                width: cols.side-width;
+                height: self.preferred-height;
+                spacing: Theme.space-24;
+                alignment: start;
+
+                PreviewCard { active: root.active; }
+                RecentCard { }
+            }
+        }
+    }
+}

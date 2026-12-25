@@ -1,0 +1,216 @@
+/*
+ * Echo 设计 token —— 与程序里的 crates/echo-ui/ui/theme.slint 一一对应（DESIGN.md §1–§3、§8）。
+ * 规则：只有这个文件里出现字面色值，其余样式一律 var(--xxx)。
+ * 根元素上的 data-theme（light / dark）和 data-accent（6 个预设）决定取值。
+ */
+
+:root {
+  /* ---------- 1.1 中性色（浅色） ---------- */
+  --bg: #ffffff;
+  --bg-sidebar: #f7f6f3;
+  --surface: #ffffff;
+  --surface-2: #f6f5f2;
+  --surface-hover: #f0efeb;
+  --surface-pressed: #e8e6e1;
+  --border: #eae7e2;
+  --border-strong: #dad6cf;
+  --text: #37352f;
+  --text-2: #6c6963;
+  --text-3: #a6a39d;
+  --raised: #ffffff;
+  --white: #ffffff;
+  --ink: #3a2a28; /* 波波的描边墨色：只用于和波波同框的细节 */
+
+  /* ---------- 波波（固定，不随强调色） ---------- */
+  --bobo: #ff8a4c;
+  --bobo-shade: #e86a35;
+  --bobo-soft: #fff1e4;
+  --bobo-paper: #faf6ef;
+
+  /* ---------- 1.3 数据色（固定） ---------- */
+  --d0: #f2894e;
+  --d1: #4fb3a0;
+  --d2: #5b9be0;
+  --d3: #e8b84a;
+  --d4: #e58fa5;
+  --d5: #8f86d9;
+  --d6: #8db872;
+  --d7: #b9a089;
+
+  /* ---------- 1.4 状态色 ---------- */
+  --success: #2e9e6e;
+  --success-soft: #e3f4ec;
+  --close-hover: #c42b1c;
+
+  /* ---------- 阴影 ---------- */
+  --pop-1: rgba(31, 29, 27, 0.1);
+  --pop-2: rgba(31, 29, 27, 0.06);
+  --shadow-pop: 0 8px 24px var(--pop-1), 0 2px 6px var(--pop-2);
+  --shadow-card: 0 2px 0 var(--border);
+  --shadow-window: 0 1px 0 var(--border), 0 24px 60px -12px rgba(31, 29, 27, 0.18), 0 8px 20px -8px rgba(31, 29, 27, 0.1);
+
+  /* ---------- 2. 字体 ---------- */
+  --font-zh: "HarmonyOS Sans SC", "HarmonyOS Sans", "MiSans", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  --font-en: "HarmonyOS Sans", "Segoe UI Variable Text", "Segoe UI", -apple-system, "Helvetica Neue", "Noto Sans", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", "JetBrains Mono", Consolas, "SFMono-Regular", monospace;
+
+  /* ---------- 3. 形状 / 间距 ---------- */
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-xl: 20px;
+  --r-full: 999px;
+  --lip: 3px;
+
+  /* ---------- 8. 动效 ---------- */
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --dur-micro: 120ms;
+  --dur-fast: 150ms;
+  --dur-state: 200ms;
+  --dur-page: 250ms;
+  --dur-number: 400ms;
+  --shift: 8px;
+
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg: #191817;
+  --bg-sidebar: #1f1e1c;
+  --surface: #201f1d;
+  --surface-2: #292826;
+  --surface-hover: #2c2b28;
+  --surface-pressed: #34322f;
+  --border: #302e2b;
+  --border-strong: #423f3b;
+  --text: #edebe7;
+  --text-2: #b2aea7;
+  --text-3: #716d67;
+  --raised: #3a3835;
+  --bobo-soft: #3a2519;
+  --bobo-paper: #24211e;
+  --success: #4cc08a;
+  --success-soft: #1a2e24;
+  --pop-1: rgba(0, 0, 0, 0.35);
+  --pop-2: rgba(0, 0, 0, 0.25);
+  --shadow-window: 0 0 0 1px var(--border), 0 24px 60px -12px rgba(0, 0, 0, 0.55);
+  color-scheme: dark;
+}
+
+/* ---------- 1.2 强调色：6 个预设 × 浅 / 深 ---------- */
+:root,
+:root[data-accent="apricot"] {
+  --accent: #f27a3e;
+  --accent-strong: #c2541c;
+  --accent-soft: #fdede3;
+  --on-accent: #ffffff;
+}
+:root[data-theme="dark"],
+:root[data-theme="dark"][data-accent="apricot"] {
+  --accent: #f27a3e;
+  --accent-strong: #f7a273;
+  --accent-soft: #3a2519;
+}
+:root[data-accent="mint"] {
+  --accent: #22a884;
+  --accent-strong: #13775c;
+  --accent-soft: #e0f4ee;
+  --on-accent: #ffffff;
+}
+:root[data-theme="dark"][data-accent="mint"] {
+  --accent: #25b08b;
+  --accent-strong: #5ecdae;
+  --accent-soft: #16302a;
+}
+:root[data-accent="sky"] {
+  --accent: #3d8bea;
+  --accent-strong: #2462b8;
+  --accent-soft: #e6f0fc;
+  --on-accent: #ffffff;
+}
+:root[data-theme="dark"][data-accent="sky"] {
+  --accent: #4a93ee;
+  --accent-strong: #82b5f4;
+  --accent-soft: #18273b;
+}
+:root[data-accent="berry"] {
+  --accent: #e5577a;
+  --accent-strong: #b83457;
+  --accent-soft: #fce6ec;
+  --on-accent: #ffffff;
+}
+:root[data-theme="dark"][data-accent="berry"] {
+  --accent: #e8607f;
+  --accent-strong: #f294aa;
+  --accent-soft: #3a1c24;
+}
+:root[data-accent="amber"] {
+  --accent: #e7a321;
+  --accent-strong: #8f6206;
+  --accent-soft: #fbf1d9;
+  --on-accent: #1f1d1b;
+}
+:root[data-theme="dark"][data-accent="amber"] {
+  --accent: #e7a321;
+  --accent-strong: #f0c463;
+  --accent-soft: #352a12;
+}
+:root[data-accent="graphite"] {
+  --accent: #4b5563;
+  --accent-strong: #374151;
+  --accent-soft: #ecedef;
+  --on-accent: #ffffff;
+}
+:root[data-theme="dark"][data-accent="graphite"] {
+  --accent: #6b7482;
+  --accent-strong: #b3bac5;
+  --accent-soft: #262a30;
+}
+
+/* 由强调色派生（与 theme.slint 同一套公式） */
+:root {
+  --accent-hover: color-mix(in srgb, var(--accent) 93.6%, #000);
+  --accent-pressed: color-mix(in srgb, var(--accent) 86.4%, #000);
+  --accent-lip: color-mix(in srgb, var(--accent) 78%, #000);
+  --heat-1: color-mix(in srgb, var(--accent) 25%, var(--surface-2));
+  --heat-2: color-mix(in srgb, var(--accent) 50%, var(--surface-2));
+  --heat-3: color-mix(in srgb, var(--accent) 75%, var(--surface-2));
+  --heat-4: var(--accent);
+  /* 热力图键帽的底唇：比键面深一档 */
+  --heat-1-edge: color-mix(in srgb, var(--heat-1) 84%, #000);
+  --heat-2-edge: color-mix(in srgb, var(--heat-2) 84%, #000);
+  --heat-3-edge: color-mix(in srgb, var(--heat-3) 80%, #000);
+}
+:root[data-theme="dark"] {
+  --accent-hover: color-mix(in srgb, var(--accent) 94%, #fff);
+  --accent-pressed: color-mix(in srgb, var(--accent) 88%, #fff);
+  --accent-lip: color-mix(in srgb, var(--accent) 68%, #000);
+}
+
+/* 色板上的样本色（只用于选择器本身） */
+:root {
+  --swatch-apricot: #f27a3e;
+  --swatch-mint: #22a884;
+  --swatch-sky: #3d8bea;
+  --swatch-berry: #e5577a;
+  --swatch-amber: #e7a321;
+  --swatch-graphite: #4b5563;
+  --on-amber: #1f1d1b;
+
+  /* 外观选择器里的主题缩略图：始终画固定的浅 / 深两种（theme.slint 的 canvas-light / canvas-dark） */
+  --pv-light-bg: #ffffff;
+  --pv-light-side: #f7f6f3;
+  --pv-light-line: #eae7e2;
+  --pv-light-bar: #dad6cf;
+  --pv-dark-bg: #191817;
+  --pv-dark-side: #1f1e1c;
+  --pv-dark-line: #302e2b;
+  --pv-dark-bar: #423f3b;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --shift: 0px;
+  }
+}

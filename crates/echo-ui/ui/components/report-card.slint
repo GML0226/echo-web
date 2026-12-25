@@ -1,0 +1,282 @@
+// 报告卡片：360×640 的竖版卡片（手机比例），每张一个主题、一个主角。
+//
+// `ReportCard` 按 `card.kind` 选择版式；界面（pages/report.slint）和离屏出图（`ReportRenderWindow`）共用。
+// 规则：surface 底、radius-xl、1px border；不用阴影（软件渲染器画不出来）、不用渐变和发光；
+// 波波每张最多一次，整组只出现在封面和总结两张卡上。
+
+import { Theme } from "../theme.slint";
+import { Label, Divider } from "basics.slint";
+import { Bobo } from "bobo.slint";
+import { Chip } from "card.slint";
+import { ReportCardData, ReportCardKind } from "report-types.slint";
+import {
+    ReportHero, ReportStatRows, ReportAppRows, ReportBars, ReportTrack, ReportKey
+} from "report-parts.slint";
+
+/// 卡片外框：左上主题名、右上页码，底部期间 + 「Echo」字标。
+component ReportFrame inherits Rectangle {
+    in property <ReportCardData> card;
+
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-xl;
+
+    VerticalLayout {
+        padding-left: clamp((root.width - 296px) / 2, Theme.space-16, Theme.space-32);
+        padding-right: self.padding-left;
+        padding-top: Theme.space-24;
+        padding-bottom: Theme.space-24;
+        spacing: 0;
+
+        HorizontalLayout {
+            spacing: Theme.space-8;
+            Label {
+                text: root.card.eyebrow;
+                style: Theme.caption;
+                font-weight: Theme.weight-medium;
+                color: Theme.accent-strong;
+                horizontal-stretch: 1;
+            }
+            Label { text: root.card.index; style: Theme.caption; color: Theme.text-3; }
+        }
+        Rectangle { height: Theme.space-32; }
+
+        @children
+
+        Rectangle { height: Theme.space-16; }
+        HorizontalLayout {
+            spacing: Theme.space-8;
+            Label {
+                text: root.card.footer;
+                style: Theme.caption;
+                color: Theme.text-3;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: end;
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        width: 14px;
+                        height: 14px;
+                        source: @image-url("../../../../assets/logo.svg");
+                        accessible-role: none;
+                    }
+                }
+                Label {
+                    text: "Echo";
+                    style: Theme.caption;
+                    font-weight: Theme.weight-semibold;
+                    color: Theme.text-2;
+                }
+            }
+        }
+    }
+}
+
+/// 主角上方的一句话（body、text-2）。
+component Lead inherits Label {
+    style: Theme.body;
+    color: Theme.text-2;
+    wrap: word-wrap;
+}
+
+/// 浅底说明块：换算、波波的话之外的补充。
+component Note inherits Rectangle {
+    in property <string> text;
+    background: Theme.surface-2;
+    border-radius: Theme.radius-md;
+    VerticalLayout {
+        padding: Theme.space-12;
+        Label { text: root.text; style: Theme.body; color: Theme.text-2; wrap: word-wrap; }
+    }
+}
+
+component Spacer inherits Rectangle {
+    vertical-stretch: 1;
+}
+
+export component ReportCard {
+    in property <ReportCardData> card;
+    /// 界面里为 true（数字滚动、波波眨眼）；离屏出图时为 false
+    in property <bool> live: true;
+    /// 图表入场进度 0–1
+    in property <float> grow: 1;
+
+    preferred-width: 360px;
+    height: 640px;
+
+    property <ReportCardData> c: root.card;
+    property <ReportCardKind> kind: root.card.kind;
+
+    ReportFrame {
+        card: root.card;
+
+        // ------------------------------------------------------------ 封面 / 总结（波波在这两张）
+        if root.kind == ReportCardKind.cover || root.kind == ReportCardKind.summary: VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 0;
+            Spacer { }
+            HorizontalLayout {
+                alignment: center;
+                Bobo {
+                    pose: root.c.bobo;
+                    size: root.kind == ReportCardKind.cover ? 152px : 128px;
+                    idle-animation: root.live;
+                    interactive: root.live;
+                }
+            }
+            Rectangle { height: Theme.space-32; }
+            if root.c.lead != "": Label {
+                text: root.c.lead;
+                style: Theme.body;
+                color: Theme.text-2;
+                horizontal-alignment: center;
+            }
+            if root.c.lead != "": Rectangle { height: Theme.space-8; }
+            Label {
+                text: root.c.hero-text;
+                style: Theme.title;
+                // 周报的跨月日期也在同一行显示。
+                font-size: root.kind == ReportCardKind.cover ? 24px : Theme.title.size;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            if root.c.detail != "": Rectangle { height: Theme.space-16; }
+            if root.c.detail != "": HorizontalLayout {
+                alignment: center;
+                Chip { text: root.c.detail; }
+            }
+            Spacer { }
+            if root.c.note != "": Label {
+                text: root.c.note;
+                style: Theme.caption;
+                color: Theme.text-3;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+
+        // ------------------------------------------------------------ 数字主角 + 统计行（高光 / 总时长 / 鼠标）
+        if root.kind == ReportCardKind.highlights || root.kind == ReportCardKind.total
+            || root.kind == ReportCardKind.mouse: VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 0;
+            Lead { text: root.c.lead; }
+            Rectangle { height: Theme.space-8; }
+            ReportHero { card: root.c; animated: root.live; }
+            if root.c.chip != "": Rectangle { height: Theme.space-12; }
+            if root.c.chip != "": HorizontalLayout {
+                alignment: start;
+                Chip { text: root.c.chip; }
+            }
+            if root.c.detail != "": Rectangle { height: Theme.space-12; }
+            if root.c.detail != "": Label {
+                text: root.c.detail;
+                style: Theme.body;
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
+            Spacer { }
+            if root.c.note != "": Note { text: root.c.note; }
+            if root.c.note != "": Rectangle { height: Theme.space-16; }
+            ReportStatRows { rows: root.c.rows; }
+        }
+
+        // ------------------------------------------------------------ 最爱应用
+        if root.kind == ReportCardKind.apps: VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 0;
+            Lead { text: root.c.lead; }
+            Rectangle { height: Theme.space-8; }
+            Label { text: root.c.hero-text; style: Theme.title; overflow: elide; }
+            Rectangle { height: Theme.space-4; }
+            Label { text: root.c.detail; style: Theme.body; color: Theme.text-2; overflow: elide; }
+            Rectangle { height: Theme.space-48; }
+            ReportAppRows { rows: root.c.rows; grow: root.grow; }
+            Spacer { }
+            if root.c.note != "": Rectangle { height: Theme.space-24; }
+            if root.c.note != "": Note { text: root.c.note; }
+        }
+
+        // ------------------------------------------------------------ 最忙的一天
+        if root.kind == ReportCardKind.busiest: VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 0;
+            Lead { text: root.c.lead; }
+            Rectangle { height: Theme.space-8; }
+            Label { text: root.c.detail; style: Theme.heading; }
+            Rectangle { height: Theme.space-4; }
+            ReportHero { card: root.c; animated: root.live; }
+            if root.c.chip != "": Rectangle { height: Theme.space-12; }
+            if root.c.chip != "": HorizontalLayout {
+                alignment: start;
+                Chip { text: root.c.chip; }
+            }
+            Spacer { }
+            ReportBars { bars: root.c.bars; grow: root.grow; }
+            if root.c.note != "": Rectangle { height: Theme.space-12; }
+            if root.c.note != "": Label {
+                text: root.c.note;
+                style: Theme.caption;
+                color: Theme.text-3;
+                wrap: word-wrap;
+            }
+        }
+
+        // ------------------------------------------------------------ 最晚的一次
+        if root.kind == ReportCardKind.latest: VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 0;
+            Lead { text: root.c.lead; }
+            Rectangle { height: Theme.space-8; }
+            ReportHero { card: root.c; animated: root.live; }
+            Rectangle { height: Theme.space-4; }
+            Label { text: root.c.detail; style: Theme.heading; color: Theme.text-2; }
+            Spacer { }
+            if root.c.marker >= 0: ReportTrack { marker: root.c.marker; ticks: root.c.ticks; }
+            if root.c.note != "": Rectangle { height: Theme.space-24; }
+            if root.c.note != "": Note { text: root.c.note; }
+        }
+
+        // ------------------------------------------------------------ 键盘之最
+        if root.kind == ReportCardKind.keyboard: VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 0;
+            Lead { text: root.c.lead; }
+            Rectangle { height: Theme.space-8; }
+            ReportHero { card: root.c; animated: root.live; }
+            if root.c.detail != "": Rectangle { height: Theme.space-12; }
+            if root.c.detail != "": Label {
+                text: root.c.detail;
+                style: Theme.body;
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
+            Spacer { }
+            for row[i] in root.c.rows: VerticalLayout {
+                spacing: Theme.space-8;
+                if i > 0: Rectangle { height: Theme.space-8; }
+                if i > 0: Divider { }
+                if i > 0: Rectangle { height: Theme.space-4; }
+                Label { text: row.label; style: Theme.caption; color: Theme.text-3; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    for k in row.keys: VerticalLayout {
+                        alignment: center;
+                        ReportKey { text: k; }
+                    }
+                    if row.keys.length == 0: Label { text: row.sub; style: Theme.body; color: Theme.text-3; }
+                    Rectangle { horizontal-stretch: 1; }
+                    VerticalLayout {
+                        alignment: center;
+                        Label { text: row.value; style: Theme.body-strong; }
+                    }
+                }
+            }
+        }
+    }
+}

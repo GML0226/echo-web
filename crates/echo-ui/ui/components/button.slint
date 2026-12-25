@@ -1,0 +1,169 @@
+// 按钮（DESIGN.md 6）：高 34（含 3px 底唇），圆角 10，body-strong 字。
+// 有填充的按钮下沿有一道更深的实色「底唇」，按下时按钮面下沉、底唇被压平（多邻国式的按压手感）。
+//
+// - primary：accent 底 + on-accent 字；悬停加深 6%，按下加深 12%
+// - secondary：surface 底 + 1px border-strong，text 字
+// - text：无底色，accent-strong 字（`destructive: true` 时用危险色）
+// - danger：危险色填充 + 白字，只用于确认对话框里的「删除」这类不可撤销操作
+//
+// ```slint
+// Button { text: "导出"; icon: Icons.download; clicked => { SettingsData.export(); } }
+// Button { text: "删除全部数据"; kind: ButtonKind.text; destructive: true; }
+// IconButton { icon: Icons.chevron-left; tooltip: "上一周"; clicked => { ... } }
+// ```
+
+import { Theme } from "../theme.slint";
+import { Label, Icon, FocusRing, KeyboardFocus } from "basics.slint";
+import { Tooltip } from "tooltip.slint";
+
+export enum ButtonKind { primary, secondary, text, danger }
+
+export component Button {
+    in property <string> text;
+    in property <image> icon;
+    in property <ButtonKind> kind: ButtonKind.secondary;
+    in property <bool> destructive;
+    in property <bool> enabled: true;
+    in property <string> tooltip;
+    callback clicked();
+
+    property <bool> has-icon: root.icon.width > 0;
+    property <bool> hovered: ta.has-hover && root.enabled;
+    property <bool> down: ta.pressed && root.enabled;
+    property <color> fg: root.kind == ButtonKind.primary ? Theme.on-accent
+        : root.kind == ButtonKind.danger ? Theme.white
+        : root.kind == ButtonKind.text ? (root.destructive ? Theme.danger : Theme.accent-strong)
+        : Theme.text;
+
+    height: Theme.control-height;
+    // 内容层设置了 y / height（按下下沉），不再自动把尺寸传给按钮，这里显式取它的宽度
+    min-width: max(root.kind == ButtonKind.text ? 0px : 64px, content.min-width);
+    preferred-width: max(root.kind == ButtonKind.text ? 0px : 64px, content.preferred-width);
+    horizontal-stretch: 0;
+    opacity: root.enabled ? 1 : Theme.disabled-opacity;
+
+    accessible-role: button;
+    accessible-label: root.text != "" ? root.text : root.tooltip;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+
+    /// 有底唇的样式（文字按钮没有）
+    property <bool> tactile: root.kind != ButtonKind.text;
+    /// 按下时整块下沉到底唇的位置
+    property <length> sink: root.tactile && root.down ? Theme.lip - 1px : 0px;
+
+    // 底唇：比按钮面深一档的实色块，露出下沿 3px
+    if root.tactile: Rectangle {
+        y: Theme.lip;
+        height: root.height - Theme.lip;
+        border-radius: Theme.radius-md;
+        background: root.kind == ButtonKind.primary ? Theme.accent-lip
+            : root.kind == ButtonKind.danger ? Theme.danger-lip
+            : Theme.border-strong;
+    }
+
+    bg := Rectangle {
+        y: root.sink;
+        height: root.tactile ? root.height - Theme.lip : root.height;
+        border-radius: Theme.radius-md;
+        border-width: root.kind == ButtonKind.secondary ? 1px : 0px;
+        border-color: Theme.border-strong;
+        background: root.kind == ButtonKind.primary
+            ? (root.down ? Theme.accent-pressed : root.hovered ? Theme.accent-hover : Theme.accent)
+            : root.kind == ButtonKind.danger
+            ? (root.down ? Theme.danger-pressed : root.hovered ? Theme.danger-hover : Theme.danger)
+            : root.kind == ButtonKind.secondary
+            ? (root.down ? Theme.surface-pressed : root.hovered ? Theme.surface-hover : Theme.surface)
+            : (root.down ? Theme.surface-pressed : root.hovered ? Theme.surface-hover : Theme.transparent);
+        animate background { duration: Theme.dur-micro; easing: Theme.ease; }
+        animate y { duration: 60ms; easing: Theme.ease; }
+    }
+
+    content := HorizontalLayout {
+        y: bg.y;
+        width: root.width;
+        height: bg.height;
+        padding-left: root.kind == ButtonKind.text ? Theme.space-8 : Theme.space-16;
+        padding-right: root.kind == ButtonKind.text ? Theme.space-8 : Theme.space-16;
+        spacing: 6px;
+        alignment: center;
+        cross-axis-alignment: center;
+
+        if root.has-icon: Icon {
+            source: root.icon;
+            size: Theme.icon-size-sm;
+            color: root.fg;
+        }
+        if root.text != "": Label {
+            text: root.text;
+            style: Theme.body-strong;
+            color: root.fg;
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    focus := KeyboardFocus {
+        enabled: root.enabled;
+        activated => { root.clicked(); }
+    }
+
+    FocusRing { show: focus.show-ring; radius: Theme.radius-md; }
+    Tooltip { text: root.tooltip; active: ta.has-hover; }
+}
+
+/// 方形图标按钮（32×32，无底色，悬停 surface-hover）。一定要写 `tooltip`。
+export component IconButton {
+    in property <image> icon;
+    in property <string> tooltip;
+    in property <bool> enabled: true;
+    /// 选中 / 开启态（例如切换按钮）
+    in property <bool> checked;
+    in property <length> size: Theme.control-height;
+    callback clicked();
+
+    width: root.size;
+    height: root.size;
+    opacity: root.enabled ? 1 : Theme.disabled-opacity;
+
+    accessible-role: button;
+    accessible-label: root.tooltip;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+
+    Rectangle {
+        border-radius: Theme.radius-md;
+        background: root.checked ? Theme.accent-soft
+            : (ta.pressed && root.enabled) ? Theme.surface-pressed
+            : (ta.has-hover && root.enabled) ? Theme.surface-hover
+            : Theme.transparent;
+        animate background { duration: Theme.dur-micro; easing: Theme.ease; }
+    }
+
+    Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        source: root.icon;
+        size: root.size >= 32px ? Theme.icon-size-sm + 2px : Theme.icon-size-sm;
+        color: root.checked ? Theme.accent-strong : (ta.has-hover && root.enabled) ? Theme.text : Theme.text-2;
+        animate color { duration: Theme.dur-micro; easing: Theme.ease; }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    focus := KeyboardFocus {
+        enabled: root.enabled;
+        activated => { root.clicked(); }
+    }
+
+    FocusRing { show: focus.show-ring; radius: Theme.radius-md; }
+    Tooltip { text: root.tooltip; active: ta.has-hover; }
+}

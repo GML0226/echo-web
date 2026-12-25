@@ -1,0 +1,260 @@
+---
+// 报告与成就：上面是 8 张真实的周报卡片（程序的 --render-report 离屏出图，随主题切换），可横向滑动；
+// 下面是成就墙（复刻 achievement-badge.slint：已解锁是带底唇的强调色圆章，未解锁显示进度）。
+import { Image } from "astro:assets";
+import Icon from "./Icon.astro";
+import { dicts, type Lang } from "../i18n";
+import { reportCard } from "../lib/images";
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const t = dicts[lang];
+const r = t.features.reports;
+const progress: Record<string, number> = { "undo-2": 62, sunrise: 0, heart: 55 };
+const imgProps = {
+  widths: [300, 600, 816],
+  sizes: "300px",
+  format: "webp" as const,
+  quality: 88,
+  loading: "lazy" as const,
+  decoding: "async" as const,
+};
+---
+
+<div class="reports reveal" data-reports>
+  <div class="strip" tabindex="0" role="region" aria-label={r.reportAlt} data-strip>
+    {
+      Array.from({ length: 8 }).map((_, i) => (
+        <figure class="rcard">
+          <Image src={reportCard("light", i)} alt={`${r.reportAlt} ${i + 1}/8`} class="shot-light" {...imgProps} />
+          <Image src={reportCard("dark", i)} alt={`${r.reportAlt} ${i + 1}/8`} class="shot-dark" {...imgProps} />
+        </figure>
+      ))
+    }
+  </div>
+  <div class="strip-nav">
+    <button class="icon-btn nav-btn" data-dir="-1" aria-label="←"><Icon name="chevron-left" /></button>
+    <div class="dots" aria-hidden="true">{Array.from({ length: 8 }).map(() => <i />)}</div>
+    <button class="icon-btn nav-btn" data-dir="1" aria-label="→"><Icon name="chevron-right" /></button>
+  </div>
+</div>
+
+<div class="badges card reveal">
+  <div class="badges-head">
+    <p class="h">{r.badgesTitle}</p>
+    <p class="sub">{r.badgesBody}</p>
+  </div>
+  <ul class="grid">
+    {
+      r.badges.map((b) => (
+        <li class:list={["badge", { on: b.unlocked, secret: b.name === "???" }]} tabindex="0">
+          <span class="medal">
+            {b.name === "???" ? <span class="q">?</span> : <Icon name={b.icon} size={26} />}
+          </span>
+          <span class="name">{b.name}</span>
+          <span class="cond">{b.cond}</span>
+          {!b.unlocked && progress[b.icon] !== undefined && progress[b.icon]! > 0 && (
+            <span class="prog" aria-label={`${progress[b.icon]}%`}>
+              <span style={`width:${progress[b.icon]}%`} />
+            </span>
+          )}
+        </li>
+      ))
+    }
+  </ul>
+</div>
+
+<script>
+  document.querySelectorAll<HTMLElement>("[data-reports]").forEach((wrap) => {
+    const strip = wrap.querySelector<HTMLElement>("[data-strip]")!;
+    const dots = [...wrap.querySelectorAll<HTMLElement>(".dots i")];
+    const cards = [...strip.querySelectorAll<HTMLElement>(".rcard")];
+    const step = () => (cards[1]?.offsetLeft ?? 0) - (cards[0]?.offsetLeft ?? 0);
+    wrap.querySelectorAll<HTMLButtonElement>("[data-dir]").forEach((b) =>
+      b.addEventListener("click", () => strip.scrollBy({ left: Number(b.dataset.dir) * step(), behavior: "smooth" })),
+    );
+    const sync = () => {
+      const i = Math.round(strip.scrollLeft / Math.max(1, step()));
+      dots.forEach((d, j) => d.classList.toggle("on", j === i));
+    };
+    strip.addEventListener("scroll", sync, { passive: true });
+    sync();
+  });
+</script>
+
+<style>
+  .reports {
+    margin-top: 36px;
+  }
+  .strip {
+    display: flex;
+    gap: 16px;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    padding: 6px 2px 18px;
+    scrollbar-width: none;
+    outline-offset: 4px;
+  }
+  .strip::-webkit-scrollbar {
+    display: none;
+  }
+  .rcard {
+    flex: none;
+    width: 264px;
+    margin: 0;
+    scroll-snap-align: start;
+    border-radius: var(--r-xl);
+    transition: transform var(--dur-state) var(--ease);
+  }
+  .rcard:hover {
+    transform: translateY(-4px);
+  }
+  .rcard :global(img) {
+    width: 100%;
+    border-radius: var(--r-lg);
+  }
+  .strip-nav {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .nav-btn {
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 2px 0 var(--border-strong);
+    background: var(--surface);
+  }
+  .dots {
+    display: flex;
+    gap: 6px;
+  }
+  .dots i {
+    width: 6px;
+    height: 6px;
+    border-radius: var(--r-full);
+    background: var(--border-strong);
+    transition:
+      width var(--dur-state) var(--ease),
+      background-color var(--dur-state) var(--ease);
+  }
+  .dots i:global(.on) {
+    width: 18px;
+    background: var(--accent);
+  }
+
+  .badges {
+    margin-top: 32px;
+    padding: 24px 28px 28px;
+  }
+  .badges-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .h {
+    font-size: 16px;
+    font-weight: 700;
+  }
+  .sub {
+    font-size: 13px;
+    color: var(--text-2);
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+    gap: 8px;
+    margin-top: 18px;
+  }
+  .badge {
+    position: relative;
+    display: grid;
+    justify-items: center;
+    align-content: start;
+    gap: 4px;
+    padding: 16px 8px 14px;
+    border-radius: var(--r-lg);
+    text-align: center;
+    outline-offset: 0;
+    transition: background-color var(--dur-micro) var(--ease);
+  }
+  .badge:hover,
+  .badge:focus-visible {
+    background: var(--surface-hover);
+  }
+  /* 圆章：已解锁 = 强调色 + 底唇（按压手感），未解锁 = 灰底 */
+  .medal {
+    display: grid;
+    place-items: center;
+    width: 60px;
+    height: 60px;
+    margin-bottom: 8px;
+    border-radius: 50%;
+    background: var(--surface-2);
+    color: var(--text-3);
+    border: 1px dashed var(--border-strong);
+    transition: transform 320ms var(--ease);
+  }
+  .on .medal {
+    background: var(--accent);
+    color: var(--on-accent);
+    border: 0;
+    box-shadow: 0 4px 0 var(--accent-lip);
+  }
+  .badge.on:hover .medal {
+    animation: medal 520ms var(--ease);
+  }
+  @keyframes medal {
+    35% {
+      transform: translateY(-6px) rotate(-8deg);
+    }
+    70% {
+      transform: translateY(1px) rotate(4deg);
+    }
+  }
+  .q {
+    font-size: 24px;
+    font-weight: 700;
+  }
+  .name {
+    font-size: 14px;
+    font-weight: 700;
+  }
+  .badge:not(.on) .name {
+    color: var(--text-2);
+  }
+  .cond {
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--text-3);
+  }
+  .prog {
+    width: 64px;
+    height: 4px;
+    margin-top: 6px;
+    border-radius: var(--r-full);
+    background: var(--surface-2);
+    overflow: hidden;
+  }
+  .prog span {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+    border-radius: inherit;
+  }
+  @media (max-width: 640px) {
+    .badges {
+      padding: 20px 14px;
+    }
+    .rcard {
+      width: 72vw;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .badge.on:hover .medal {
+      animation: none;
+    }
+  }
+</style>

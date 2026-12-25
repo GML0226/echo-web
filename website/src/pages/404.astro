@@ -1,0 +1,57 @@
+---
+import Base from "../layouts/Base.astro";
+import Nav from "../components/Nav.astro";
+import Bobo from "../components/Bobo.astro";
+import Icon from "../components/Icon.astro";
+import { dicts } from "../i18n";
+import { url } from "../lib/site";
+
+// 静态托管只有一个 404 页：中英双语并列
+const zh = dicts.zh.notFound;
+const en = dicts.en.notFound;
+---
+
+<Base lang="zh" title={`404 · ${zh.title}`}>
+  <Nav lang="zh" />
+  <main id="main" class="nf wrap">
+    <Bobo pose="empty" size={200} eager />
+    <h1>{zh.title}</h1>
+    <p>{zh.body}</p>
+    <p class="en" lang="en">{en.body}</p>
+    <div class="actions">
+      <a class="btn btn-primary" href={url("/")}><Icon name="house" size={18} />{zh.back}</a>
+      <a class="btn" href={url("/en/")} lang="en">{en.back}</a>
+    </div>
+  </main>
+</Base>
+
+<style>
+  .nf {
+    display: grid;
+    justify-items: center;
+    text-align: center;
+    padding-block: 96px 140px;
+  }
+  .nf :global(.bobo) {
+    width: 200px;
+  }
+  h1 {
+    margin-top: 24px;
+    font-size: 40px;
+    letter-spacing: -0.02em;
+  }
+  p {
+    margin-top: 10px;
+    color: var(--text-2);
+  }
+  .en {
+    margin-top: 2px;
+    font-size: 15px;
+    color: var(--text-3);
+  }
+  .actions {
+    display: flex;
+    gap: 12px;
+    margin-top: 32px;
+  }
+</style>

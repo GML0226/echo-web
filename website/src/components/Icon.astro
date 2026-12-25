@@ -1,0 +1,23 @@
+---
+// 线性图标：Lucide（1.75px 线宽，与程序一致）。程序用的图标直接读仓库 assets/icons/，官网额外的在 src/icons/。
+interface Props {
+  name: string;
+  size?: number;
+  class?: string;
+  label?: string;
+}
+const { name, size = 20, class: cls = "", label } = Astro.props;
+const app = import.meta.glob<string>("../../../assets/icons/*.svg", { query: "?raw", import: "default", eager: true });
+const site = import.meta.glob<string>("../icons/*.svg", { query: "?raw", import: "default", eager: true });
+const raw = site[`../icons/${name}.svg`] ?? app[`../../../assets/icons/${name}.svg`];
+if (!raw) throw new Error(`未知图标：${name}`);
+const svg = raw
+  .replace(/\swidth="\d+"/, ` width="${size}"`)
+  .replace(/\sheight="\d+"/, ` height="${size}"`)
+  .replace(
+    "<svg",
+    `<svg class="icon ${cls}" ${label ? `role="img" aria-label="${label}"` : 'aria-hidden="true" focusable="false"'}`,
+  );
+---
+
+<Fragment set:html={svg} />

@@ -1,0 +1,115 @@
+---
+// 24 小时时间色带（复刻 crates/echo-ui/ui/components/home-charts.slint 的 TimelineBand）：
+// 全圆角轨道，按应用数据色着色，离开的时段露出轨道；悬停显示应用和时段。入场时从左往右展开。
+import { dicts, type Lang } from "../i18n";
+import { DAY, app, dataColor, clock } from "../data/demo";
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const t = dicts[lang];
+---
+
+<div class="band-wrap">
+  <div class="track" role="img" aria-label={t.diary.screen}>
+    {
+      DAY.map(([id, a, b]) => (
+        <span
+          class="seg"
+          style={`left:${a * 100}%;width:${(b - a) * 100}%;--c:${dataColor(id)}`}
+          tabindex="0"
+          data-tip={`${app(id).name[lang]} · ${clock(a)}–${clock(b)}`}
+        />
+      ))
+    }
+  </div>
+  <div class="ticks" aria-hidden="true">
+    {t.diary.ticks.map((tick) => <span>{tick}</span>)}
+  </div>
+</div>
+
+<style>
+  .band-wrap {
+    position: relative;
+  }
+  .track {
+    position: relative;
+    height: 12px;
+    border-radius: var(--r-full);
+    background: var(--surface-2);
+  }
+  .seg {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: var(--c);
+    outline: none;
+    transition: transform var(--dur-micro) var(--ease);
+  }
+  .seg:first-child {
+    border-radius: 6px 0 0 6px;
+  }
+  .seg:hover,
+  .seg:focus-visible {
+    transform: scaleY(1.6);
+    z-index: 2;
+  }
+  /* 反色 tooltip（DESIGN.md §6） */
+  .seg::after {
+    content: attr(data-tip);
+    position: absolute;
+    left: 50%;
+    bottom: calc(100% + 10px);
+    transform: translateX(-50%) scaleY(0.625) translateY(4px);
+    transform-origin: bottom center;
+    padding: 6px 10px;
+    border-radius: var(--r-sm);
+    background: var(--text);
+    color: var(--bg);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transition:
+      opacity var(--dur-micro) var(--ease),
+      transform var(--dur-micro) var(--ease);
+  }
+  .seg:hover::after,
+  .seg:focus-visible::after {
+    opacity: 1;
+    transition-delay: 200ms;
+    transform: translateX(-50%) scaleY(0.625);
+  }
+  .ticks {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 10px;
+    font-size: 12px;
+    color: var(--text-3);
+  }
+  /* 入场：一块轨道色的遮罩从左往右退开（不裁切 tooltip） */
+  .track::before {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    z-index: 1;
+    border-radius: inherit;
+    background: var(--surface-2);
+    transform-origin: right center;
+    transform: scaleX(0);
+    pointer-events: none;
+  }
+  :global(.js) :global([data-grow]) .track::before {
+    transform: scaleX(1);
+    transition: transform 1200ms 200ms var(--ease);
+  }
+  :global(.js) :global([data-grow].is-in) .track::before {
+    transform: scaleX(0);
+  }
+  .seg:hover,
+  .seg:focus-visible {
+    z-index: 3;
+  }
+</style>

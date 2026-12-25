@@ -1,0 +1,174 @@
+// 仅本次会话使用的诊断工具。预览不读写待庆祝队列。
+import { Theme, Layout } from "../theme.slint";
+import { Label, Card, Button, IconButton, Switch, Divider, Icons } from "../components.slint";
+import { SettingRow } from "settings-parts.slint";
+
+export global DeveloperData {
+    in-out property <bool> enabled;
+    in-out property <bool> show-size;
+    in-out property <bool> preview;
+    in property <string> build;
+    in property <string> database;
+    in property <string> folder-error;
+    callback refresh();
+    callback open-folder(logs: bool);
+    /// 模拟今天：相对真实日期偏移的天数（0 = 按真实日期）。Rust 侧（src/clock.rs）只影响界面进程
+    in-out property <int> date-offset;
+    /// 模拟后的「今天」，例如「12 月 15 日 · 周二」
+    in property <string> date-label;
+    /// 设成新的偏移天数
+    callback set-date-offset(days: int);
+
+    out property <string> dimensions: "窗口 " + round(Layout.window-width / 1px)
+        + " × " + round(Layout.window-height / 1px)
+        + "   ·   可用宽度 " + round(Layout.content-width / 1px)
+        + "   ·   " + (Layout.compact ? "紧凑布局" : "标准布局");
+    changed enabled => {
+        if (!enabled) {
+            show-size = false;
+            preview = false;
+            if (date-offset != 0) { set-date-offset(0); }
+            Theme.preview-reduce-motion = false;
+        }
+    }
+}
+
+export component DeveloperPanel {
+    in property <string> status;
+    in property <string> version;
+
+    property <string> runtime: "Echo " + root.version + " · " + DeveloperData.build;
+    property <string> appearance: (Theme.dark ? "深色" : "浅色")
+        + " · " + Theme.font-family + (Theme.reduce-motion ? " · 减少动态效果" : "");
+    property <string> summary: root.runtime + "\n" + root.status + " · " + DeveloperData.database
+        + "\n" + DeveloperData.dimensions + "\n" + root.appearance;
+
+    // 复用 Slint 的剪贴板支持，仅复制上面列出的诊断字段。
+    clipboard := TextInput {
+        visible: false;
+        read-only: true;
+        text: root.summary;
+    }
+    copied := Timer {
+        running: false;
+        interval: 1600ms;
+        triggered => { self.running = false; }
+    }
+
+    VerticalLayout {
+        spacing: Theme.space-24;
+        SettingRow {
+            title: "开发者模式";
+            description: "查看运行状态、调试布局和预览动效。退出 Echo 后自动关闭。";
+            Switch {
+                accessible-name: "开发者模式";
+                checked <=> DeveloperData.enabled;
+                toggled(on) => { if (on) { DeveloperData.refresh(); } }
+            }
+        }
+
+        Card {
+            flat: true;
+            title: "运行诊断";
+            action-text: DeveloperData.enabled ? "刷新状态" : "";
+            action-clicked => { DeveloperData.refresh(); }
+            spacing: 0;
+            SettingRow {
+                title: root.runtime;
+                description: DeveloperData.enabled ? root.status + " · " + DeveloperData.database
+                    : "可检查后台记录状态和数据库版本";
+                Button {
+                    enabled: DeveloperData.enabled;
+                    icon: copied.running ? Icons.check : Icons.copy;
+                    text: copied.running ? "已复制" : "复制摘要";
+                    tooltip: "只复制版本、运行状态和界面信息";
+                    clicked => {
+                        clipboard.select-all();
+                        clipboard.copy();
+                        copied.running = true;
+                    }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "本地文件";
+                description: DeveloperData.enabled && DeveloperData.folder-error != "" ? DeveloperData.folder-error : "查看程序日志、配置文件和本地数据库";
+                description-danger: DeveloperData.enabled && DeveloperData.folder-error != "";
+                Button { enabled: DeveloperData.enabled; text: "日志目录"; clicked => { DeveloperData.open-folder(true); } }
+                Button { enabled: DeveloperData.enabled; text: "数据目录"; clicked => { DeveloperData.open-folder(false); } }
+            }
+        }
+
+        Card {
+            flat: true;
+            title: "界面调试";
+            spacing: 0;
+            SettingRow {
+                title: "在标题栏显示布局尺寸";
+                description: DeveloperData.dimensions;
+                Switch {
+                    enabled: DeveloperData.enabled;
+                    accessible-name: "在标题栏显示布局尺寸";
+                    checked <=> DeveloperData.show-size;
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "模拟减少动态效果";
+                description: Theme.system-reduce-motion ? "Windows 已关闭动画效果" : root.appearance;
+                Switch {
+                    accessible-name: "模拟减少动态效果";
+                    enabled: DeveloperData.enabled && !Theme.system-reduce-motion;
+                    checked <=> Theme.preview-reduce-motion;
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "模拟今天的日期";
+                description: !DeveloperData.enabled || DeveloperData.date-offset == 0
+                    ? "提前验收年度回响、节日彩蛋和报告翻页；只影响界面的计算，退出 Echo 后恢复"
+                    : "正在按「" + DeveloperData.date-label + "」计算（"
+                        + (DeveloperData.date-offset > 0 ? "+" : "") + DeveloperData.date-offset + " 天），切换页面后生效";
+                description-danger: DeveloperData.enabled && DeveloperData.date-offset != 0;
+                IconButton {
+                    icon: Icons.chevron-left;
+                    tooltip: "前一天";
+                    enabled: DeveloperData.enabled;
+                    clicked => { DeveloperData.set-date-offset(DeveloperData.date-offset - 1); }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Label {
+                        min-width: 120px;
+                        text: DeveloperData.date-label;
+                        style: Theme.body-strong;
+                        color: DeveloperData.enabled ? Theme.text : Theme.text-3;
+                        horizontal-alignment: center;
+                    }
+                }
+                IconButton {
+                    icon: Icons.chevron-right;
+                    tooltip: "后一天";
+                    enabled: DeveloperData.enabled;
+                    clicked => { DeveloperData.set-date-offset(DeveloperData.date-offset + 1); }
+                }
+                Button {
+                    text: "回到今天";
+                    enabled: DeveloperData.enabled && DeveloperData.date-offset != 0;
+                    clicked => { DeveloperData.set-date-offset(0); }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "成就庆祝动画";
+                description: "仅预览，不会解锁成就或更改记录";
+                Button {
+                    enabled: DeveloperData.enabled;
+                    text: "播放预览";
+                    icon: Icons.play;
+                    clicked => { DeveloperData.preview = true; }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,820 @@
+// 长图报告：一整页从上往下读完的周报 / 月报 / 年度回响。
+//
+// 报告页默认用它展示（pages/report.slint），「保存长图」也用它离屏出图（`ReportLongRenderWindow`），
+// 所以只通过 `data: ReportLongData` 拿数据，不读页面全局。
+//
+// 版式：页首（强调色浅底 + 期间 + 总时长 + 波波）→ 01 概览 → 02 每一天 → 03 一天里的节奏 →
+// 04 最爱应用 → 05 高光时刻 → 06 键盘 → 07 鼠标 → 波波的话 → 页脚。
+// 规则同卡片：surface 底 + 1px border 分层；不用阴影、渐变、发光和圆角裁剪（软件渲染器出图）；
+// 暖色只来自强调色、数据色和波波，波波整页只出现一次（页首）。`compact` 时概览两列，否则三列。
+
+import { Theme, TextStyle } from "../theme.slint";
+import { Label, Icon, Divider } from "basics.slint";
+import { Icons } from "icons.slint";
+import { Bobo } from "bobo.slint";
+import { TabularNumber } from "number.slint";
+import {
+    ReportLongData, ReportBar, ReportRow, LongTile, LongApp, LongRecord, LongKey, LongPart
+} from "report-types.slint";
+import { ReportStatRows } from "report-parts.slint";
+
+/// 强调色浅底上的线性图标。`kind` 见 `LongTile`。
+component LongGlyph inherits Rectangle {
+    in property <int> kind;
+    in property <length> box: 32px;
+    in property <bool> muted;
+
+    width: root.box;
+    height: root.box;
+    border-radius: root.box * 0.3;
+    background: root.muted ? Theme.surface-2 : Theme.accent-soft;
+
+    Icon {
+        size: root.box * 0.5;
+        color: root.muted ? Theme.text-2 : Theme.accent-strong;
+        source: root.kind == 0 ? Icons.clock
+            : root.kind == 1 ? Icons.calendar
+            : root.kind == 2 ? Icons.keyboard
+            : root.kind == 3 ? Icons.mouse-pointer-click
+            : root.kind == 4 ? Icons.route
+            : root.kind == 5 ? Icons.mouse
+            : root.kind == 6 ? Icons.hourglass
+            : root.kind == 7 ? Icons.sunrise
+            : root.kind == 8 ? Icons.moon
+            : root.kind == 9 ? Icons.timer
+            : Icons.calendar-check;
+    }
+}
+
+/// 小胶囊：页首的环比、换算。放在强调色浅底上，所以用 surface 底。
+component Pill inherits Rectangle {
+    in property <string> text;
+    in property <bool> strong;
+
+    height: 28px;
+    horizontal-stretch: 0;
+    border-radius: 14px;
+    background: Theme.surface;
+    HorizontalLayout {
+        padding-left: Theme.space-12;
+        padding-right: Theme.space-12;
+        Label {
+            text: root.text;
+            style: Theme.caption;
+            font-weight: root.strong ? Theme.weight-semibold : Theme.weight-regular;
+            color: root.strong ? Theme.accent-strong : Theme.text-2;
+        }
+    }
+}
+
+/// 一节：编号 + 标题 + 一句说明，下面放内容。
+component LongSection inherits Rectangle {
+    in property <string> number;
+    in property <string> title;
+    in property <string> caption;
+
+    // 长图滚动时整节跳过视口外的图表和文字。
+    clip: true;
+    VerticalLayout {
+        spacing: Theme.space-16;
+
+        VerticalLayout {
+            spacing: Theme.space-4;
+            HorizontalLayout {
+                spacing: Theme.space-8;
+                alignment: start;
+                Label { text: root.number; style: Theme.overline; color: Theme.accent-strong; }
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle { width: 16px; height: 1.5px; background: Theme.accent; }
+                }
+                Label { text: root.title; style: Theme.heading; font-size: 18px; }
+            }
+            if root.caption != "": Label {
+                text: root.caption;
+                style: Theme.body;
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
+        }
+        @children
+    }
+}
+
+/// 白底面板。
+component LongPanel inherits Rectangle {
+    in property <length> pad: Theme.space-20;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-lg;
+    VerticalLayout {
+        padding: root.pad;
+        spacing: Theme.space-16;
+        @children
+    }
+}
+
+/// 面板里的小标题（左）+ 右侧标签。
+component PanelHead inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> tag;
+    spacing: Theme.space-8;
+    Label { text: root.text; style: Theme.overline; color: Theme.text-3; horizontal-stretch: 1; }
+    if root.tag != "": Rectangle {
+        height: 24px;
+        horizontal-stretch: 0;
+        border-radius: 12px;
+        background: Theme.accent-soft;
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            Label { text: root.tag; style: Theme.caption; font-weight: Theme.weight-semibold; color: Theme.accent-strong; }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- 页首
+
+component LongHeader inherits Rectangle {
+    in property <ReportLongData> data;
+    in property <bool> live;
+    in property <bool> narrow;
+
+    background: Theme.accent-soft;
+    border-radius: Theme.radius-xl;
+
+    HorizontalLayout {
+        padding: root.narrow ? Theme.space-24 : Theme.space-32;
+        spacing: Theme.space-12;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 0;
+            HorizontalLayout {
+                alignment: start;
+                spacing: 6px;
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        width: 16px;
+                        height: 16px;
+                        source: @image-url("../../../../assets/logo.svg");
+                        accessible-role: none;
+                    }
+                }
+                Label {
+                    text: "Echo · " + root.data.kind-title;
+                    style: Theme.overline;
+                    color: Theme.accent-strong;
+                }
+            }
+            Rectangle { height: Theme.space-12; }
+            Label {
+                text: root.data.period;
+                style: Theme.title;
+                font-size: root.narrow ? 24px : 30px;
+                wrap: word-wrap;
+            }
+            if root.data.together != "": Label {
+                text: root.data.together;
+                style: Theme.body;
+                color: Theme.text-2;
+            }
+            Rectangle { height: root.narrow ? Theme.space-24 : Theme.space-32; }
+            Label { text: root.data.total-lead; style: Theme.caption; color: Theme.text-2; }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 6px;
+                TabularNumber {
+                    value: root.data.n1;
+                    animated: root.live;
+                    style: { size: root.narrow ? 44px : 52px, line-height: root.narrow ? 52px : 60px, weight: 700 };
+                }
+                VerticalLayout {
+                    alignment: end;
+                    padding-bottom: 10px;
+                    Label { text: root.data.u1; style: Theme.heading; color: Theme.text-2; }
+                }
+                if root.data.show-n2: Rectangle { width: 2px; }
+                if root.data.show-n2: TabularNumber {
+                    value: root.data.n2;
+                    animated: root.live;
+                    style: { size: root.narrow ? 44px : 52px, line-height: root.narrow ? 52px : 60px, weight: 700 };
+                }
+                if root.data.show-n2: VerticalLayout {
+                    alignment: end;
+                    padding-bottom: 10px;
+                    Label { text: root.data.u2; style: Theme.heading; color: Theme.text-2; }
+                }
+            }
+            if root.data.compare != "" || root.data.total-note != "": Rectangle { height: Theme.space-12; }
+            if root.data.compare != "" || root.data.total-note != "": HorizontalLayout {
+                alignment: start;
+                spacing: Theme.space-8;
+                if root.data.compare != "": Pill { text: root.data.compare; strong: true; }
+                if root.data.total-note != "": Pill { text: root.data.total-note; }
+            }
+        }
+
+        VerticalLayout {
+            alignment: end;
+            Bobo {
+                pose: root.data.bobo;
+                size: root.narrow ? 92px : 128px;
+                idle-animation: root.live;
+                interactive: root.live;
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- 01 概览
+
+component LongTiles {
+    in property <[LongTile]> tiles;
+    in property <bool> compact;
+
+    property <int> cols: root.compact ? 2 : 3;
+    property <length> gap: Theme.space-12;
+    property <length> tile-w: (root.width - (root.cols - 1) * root.gap) / root.cols;
+    property <length> tile-h: 112px;
+    property <int> rows: ceil(root.tiles.length / root.cols);
+
+    height: root.rows * root.tile-h + max(0, root.rows - 1) * root.gap;
+
+    for t[i] in root.tiles: Rectangle {
+        x: mod(i, root.cols) * (root.tile-w + root.gap);
+        y: floor(i / root.cols) * (root.tile-h + root.gap);
+        width: root.tile-w;
+        height: root.tile-h;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border;
+        border-radius: Theme.radius-lg;
+
+        VerticalLayout {
+            padding: Theme.space-16;
+            spacing: 0;
+            HorizontalLayout {
+                spacing: Theme.space-8;
+                LongGlyph { kind: t.icon; box: 24px; }
+                Label { text: t.label; style: Theme.caption; color: Theme.text-2; overflow: elide; }
+            }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 4px;
+                Label { text: t.value; style: Theme.number; font-size: 24px; overflow: elide; }
+                if t.unit != "": VerticalLayout {
+                    alignment: end;
+                    padding-bottom: 4px;
+                    Label { text: t.unit; style: Theme.caption; color: Theme.text-2; }
+                }
+            }
+            Label { text: t.sub; style: Theme.caption; color: Theme.text-3; overflow: elide; }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- 柱状图
+
+/// 单系列柱状图，可选一条虚线平均线。普通柱子 accent-soft，高亮的 accent。
+component LongBars {
+    in property <[ReportBar]> bars;
+    in property <float> grow: 1;
+    in property <length> chart-height: 140px;
+    /// 平均线高度 0–1（< 0 不画）
+    in property <float> avg: -1;
+    in property <string> avg-label;
+    /// 柱宽占格子的比例
+    in property <float> fill: 0.62;
+
+    property <int> count: max(1, root.bars.length);
+    property <length> slot: root.width / root.count;
+    property <length> bar-w: max(2px, min(32px, root.slot * root.fill));
+    property <length> avg-y: root.chart-height * (1 - max(0, min(1, root.avg)));
+
+    height: root.chart-height + Theme.space-8 + Theme.caption.line-height;
+
+    Rectangle {
+        x: 0;
+        y: root.chart-height;
+        width: root.width;
+        height: 1px;
+        background: Theme.border;
+    }
+
+    for bar[i] in root.bars: Rectangle {
+        property <length> h: bar.value > 0 ? max(3px, root.chart-height * min(1, bar.value) * root.grow) : 0px;
+        x: i * root.slot + (root.slot - root.bar-w) / 2;
+        y: root.chart-height - self.h;
+        width: root.bar-w;
+        height: self.h;
+        background: bar.highlight ? Theme.accent : Theme.accent-soft;
+        border-top-left-radius: min(Theme.radius-xs, root.bar-w / 2);
+        border-top-right-radius: min(Theme.radius-xs, root.bar-w / 2);
+    }
+
+    // 平均线：4px 实 + 4px 空的虚线，右端标注
+    if root.avg >= 0: Rectangle {
+        x: 0;
+        y: root.avg-y;
+        width: root.width;
+        height: 1px;
+        for k in floor(root.width / 8px): Rectangle {
+            x: k * 8px;
+            y: 0;
+            width: 4px;
+            height: 1px;
+            background: Theme.text-3;
+        }
+    }
+    if root.avg >= 0 && root.avg-label != "": Rectangle {
+        x: root.width - self.width;
+        y: max(0px, root.avg-y - self.height - 2px);
+        width: avg-text.preferred-width + 12px;
+        height: 20px;
+        border-radius: 10px;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border;
+        avg-text := Label { text: root.avg-label; style: Theme.caption; color: Theme.text-2; }
+    }
+
+    for bar[i] in root.bars: Label {
+        x: i * root.slot + root.slot / 2 - 28px;
+        y: root.chart-height + Theme.space-8;
+        width: 56px;
+        text: bar.label;
+        style: Theme.caption;
+        color: bar.highlight ? Theme.accent-strong : Theme.text-3;
+        font-weight: bar.highlight ? Theme.weight-semibold : Theme.weight-regular;
+        horizontal-alignment: center;
+        visible: bar.label != "";
+    }
+}
+
+// ---------------------------------------------------------------- 03 一天里的节奏
+
+/// 四个时段的分段条 + 图例。颜色从浅到深：上午 → 深夜。
+component LongParts {
+    in property <[LongPart]> parts;
+    in property <float> grow: 1;
+
+    function tone(i: int) -> color {
+        i == 0 ? Theme.heat-color(2) : i == 1 ? Theme.heat-color(3) : i == 2 ? Theme.accent : Theme.accent-strong
+    }
+
+    VerticalLayout {
+        spacing: Theme.space-16;
+        track := Rectangle {
+            height: 12px;
+            property <length> gap: 3px;
+            property <length> usable: self.width - (root.parts.length - 1) * self.gap;
+            for p[i] in root.parts: Rectangle {
+                x: (track.usable * p.start + i * track.gap) * root.grow;
+                y: 0;
+                width: p.share > 0 ? max(4px, track.usable * p.share * root.grow) : 0px;
+                height: track.height;
+                border-radius: 6px;
+                background: root.tone(i);
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.space-8;
+            for p[i] in root.parts: VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle { width: 8px; height: 8px; border-radius: 4px; background: root.tone(i); }
+                    }
+                    Label { text: p.label; style: Theme.caption; color: Theme.text-2; }
+                }
+                Label { text: p.percent; style: Theme.heading; }
+                Label { text: p.hours; style: Theme.caption; color: Theme.text-3; }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- 04 最爱应用
+
+component LongAppGlyph {
+    in property <LongApp> app;
+    in property <length> size: 36px;
+    width: root.size;
+    height: root.size;
+
+    if root.app.has-icon: Rectangle {
+        border-radius: Theme.radius-md;
+        background: Theme.surface-2;
+        Image {
+            width: root.size * 0.72;
+            height: root.size * 0.72;
+            source: root.app.icon;
+            image-fit: contain;
+            accessible-role: none;
+        }
+    }
+    if !root.app.has-icon: Rectangle {
+        border-radius: Theme.radius-md;
+        background: Theme.data-color(root.app.color-id);
+        Label {
+            text: root.app.initial;
+            style: Theme.body-strong;
+            color: Theme.white;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+component LongAppRows {
+    in property <[LongApp]> apps;
+    in property <float> grow: 1;
+
+    VerticalLayout {
+        spacing: Theme.space-16;
+        for a in root.apps: HorizontalLayout {
+            spacing: Theme.space-12;
+            VerticalLayout {
+                alignment: center;
+                Label {
+                    width: 18px;
+                    text: "\{a.rank}";
+                    style: Theme.body-strong;
+                    color: a.rank == 1 ? Theme.accent-strong : Theme.text-3;
+                    horizontal-alignment: center;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                LongAppGlyph { app: a; }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: Theme.space-8;
+                    Label { text: a.name; style: Theme.body-strong; overflow: elide; horizontal-stretch: 1; }
+                    Label { text: a.duration; style: Theme.body; color: Theme.text-2; }
+                    Label {
+                        width: 40px;
+                        text: a.percent;
+                        style: Theme.caption;
+                        color: Theme.text-3;
+                        horizontal-alignment: right;
+                    }
+                }
+                track := Rectangle {
+                    height: 6px;
+                    border-radius: Theme.radius-full;
+                    background: Theme.surface-2;
+                    Rectangle {
+                        x: 0;
+                        width: max(self.height, track.width * max(0, min(1, a.share)) * root.grow);
+                        height: parent.height;
+                        border-radius: Theme.radius-full;
+                        background: Theme.data-color(a.color-id);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- 05 高光时刻
+
+component LongRecords {
+    in property <[LongRecord]> records;
+
+    VerticalLayout {
+        spacing: 0;
+        for r[i] in root.records: VerticalLayout {
+            if i > 0: Divider { }
+            HorizontalLayout {
+                padding-top: i == 0 ? 0 : Theme.space-16;
+                padding-bottom: i == root.records.length - 1 ? 0 : Theme.space-16;
+                spacing: Theme.space-12;
+                VerticalLayout {
+                    alignment: center;
+                    LongGlyph { kind: r.icon; box: 40px; }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    Label { text: r.label; style: Theme.caption; color: Theme.text-2; }
+                    Label { text: r.value; style: Theme.heading; overflow: elide; }
+                    if r.sub != "": Label { text: r.sub; style: Theme.caption; color: Theme.text-3; overflow: elide; }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- 06 键盘
+
+/// 键帽：第一名用强调色浅底。
+component LongKeycap inherits Rectangle {
+    in property <string> text;
+    in property <bool> top;
+    in property <length> cap-height: 44px;
+    in property <TextStyle> text-style: Theme.heading;
+
+    height: root.cap-height;
+    min-width: root.cap-height;
+    background: root.top ? Theme.accent-soft : Theme.surface-2;
+    border-width: 1px;
+    border-color: root.top ? Theme.accent : Theme.border-strong;
+    border-radius: Theme.radius-sm;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    HorizontalLayout {
+        padding-left: Theme.space-8;
+        padding-right: Theme.space-8;
+        alignment: center;
+        Label {
+            text: root.text;
+            style: root.text-style;
+            color: root.top ? Theme.accent-strong : Theme.text;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+component LongKeyGrid {
+    in property <[LongKey]> keys;
+
+    property <int> cols: 4;
+    property <length> gap: Theme.space-12;
+    property <length> cell-w: (root.width - (root.cols - 1) * root.gap) / root.cols;
+    property <length> cell-h: 44px + 6px + Theme.caption.line-height;
+    property <int> rows: ceil(root.keys.length / root.cols);
+
+    height: root.rows * root.cell-h + max(0, root.rows - 1) * root.gap;
+
+    for k[i] in root.keys: VerticalLayout {
+        x: mod(i, root.cols) * (root.cell-w + root.gap);
+        y: floor(i / root.cols) * (root.cell-h + root.gap);
+        width: root.cell-w;
+        height: root.cell-h;
+        spacing: 6px;
+        LongKeycap { text: k.key; top: i == 0; }
+        Label { text: k.count; style: Theme.caption; color: Theme.text-2; horizontal-alignment: center; }
+    }
+}
+
+component LongShortcuts {
+    in property <[ReportRow]> rows;
+    in property <float> grow: 1;
+
+    VerticalLayout {
+        spacing: Theme.space-12;
+        for r[i] in root.rows: VerticalLayout {
+            spacing: 6px;
+            HorizontalLayout {
+                spacing: 4px;
+                for k in r.keys: VerticalLayout {
+                    alignment: center;
+                    LongKeycap { text: k; top: i == 0; cap-height: 26px; text-style: Theme.caption; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                VerticalLayout {
+                    alignment: center;
+                    Label { text: r.value; style: Theme.body-strong; }
+                }
+            }
+            track := Rectangle {
+                height: 4px;
+                border-radius: Theme.radius-full;
+                background: Theme.surface-2;
+                Rectangle {
+                    x: 0;
+                    width: max(self.height, track.width * max(0, min(1, r.share)) * root.grow);
+                    height: parent.height;
+                    border-radius: Theme.radius-full;
+                    background: i == 0 ? Theme.accent : Theme.heat-color(2);
+                }
+            }
+        }
+    }
+}
+
+/// 面板里的数字主角：数值 + 单位 + 一行换算。
+component PanelHero inherits VerticalLayout {
+    in property <float> value;
+    in property <int> decimals;
+    in property <string> unit;
+    in property <string> note;
+    in property <bool> live;
+    spacing: 2px;
+    HorizontalLayout {
+        alignment: start;
+        spacing: 6px;
+        TabularNumber {
+            value: root.value;
+            decimals: root.decimals;
+            animated: root.live;
+            style: { size: 40px, line-height: 48px, weight: 700 };
+        }
+        VerticalLayout {
+            alignment: end;
+            padding-bottom: 8px;
+            Label { text: root.unit; style: Theme.heading; color: Theme.text-2; }
+        }
+    }
+    if root.note != "": Label { text: root.note; style: Theme.body; color: Theme.text-2; wrap: word-wrap; }
+}
+
+// ---------------------------------------------------------------- 整页
+
+export component ReportLong inherits VerticalLayout {
+    in property <ReportLongData> data;
+    /// 界面里为 true（数字滚动、波波眨眼）；离屏出图时为 false
+    in property <bool> live: true;
+    /// 图表入场进度 0–1
+    in property <float> grow: 1;
+    /// 窄版（≤ 560 宽，导出长图时固定为 true）：页首字号变小、概览两列。
+    /// 由外部按可用宽度决定，不能读自己的 width（会和布局形成绑定环）
+    in property <bool> compact;
+
+    spacing: Theme.space-40;
+
+    LongHeader { data: root.data; live: root.live; narrow: root.compact; }
+
+    LongSection {
+        number: "01";
+        title: "概览";
+        LongTiles { tiles: root.data.tiles; compact: root.compact; }
+    }
+
+    LongSection {
+        number: "02";
+        title: root.data.daily-title;
+        caption: root.data.daily-caption;
+        LongPanel {
+            PanelHead { text: root.data.daily.length == 12 ? "每个月的屏幕时间" : "每天的屏幕时间"; }
+            LongBars {
+                bars: root.data.daily;
+                grow: root.grow;
+                avg: root.data.daily-avg;
+                avg-label: root.data.daily-avg-label;
+                fill: root.data.daily.length > 20 ? 0.7 : 0.56;
+            }
+            if root.data.weekday.length > 0: Divider { }
+            if root.data.weekday.length > 0: PanelHead { text: "平均每个周几"; }
+            if root.data.weekday.length > 0: LongBars {
+                bars: root.data.weekday;
+                grow: root.grow;
+                chart-height: 96px;
+                fill: 0.5;
+            }
+            if root.data.weekday.length > 0 && root.data.weekday-caption != "": Label {
+                text: root.data.weekday-caption;
+                style: Theme.caption;
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    LongSection {
+        number: "03";
+        title: "一天里的节奏";
+        caption: root.data.hourly-caption;
+        LongPanel {
+            PanelHead { text: "按小时"; tag: root.data.persona; }
+            LongBars {
+                bars: root.data.hourly;
+                grow: root.grow;
+                chart-height: 104px;
+                fill: 0.66;
+            }
+            Divider { }
+            LongParts { parts: root.data.parts; grow: root.grow; }
+        }
+    }
+
+    LongSection {
+        number: "04";
+        title: "最爱应用";
+        caption: root.data.apps-caption;
+        LongPanel {
+            if root.data.apps.length > 0: LongAppRows { apps: root.data.apps; grow: root.grow; }
+            if root.data.apps.length == 0: Label {
+                text: "这段时间还没有打开过应用";
+                style: Theme.body;
+                color: Theme.text-3;
+            }
+        }
+    }
+
+    LongSection {
+        number: "05";
+        title: "高光时刻";
+        LongPanel {
+            LongRecords { records: root.data.records; }
+        }
+    }
+
+    LongSection {
+        number: "06";
+        title: "键盘";
+        LongPanel {
+            PanelHero {
+                value: root.data.keys;
+                unit: "次";
+                note: root.data.keys-note;
+                live: root.live;
+            }
+            if root.data.top-keys.length > 0: Divider { }
+            if root.data.top-keys.length > 0: PanelHead { text: "最常按的键"; }
+            if root.data.top-keys.length > 0: LongKeyGrid { keys: root.data.top-keys; }
+            if root.data.shortcuts.length > 0: Divider { }
+            if root.data.shortcuts.length > 0: PanelHead { text: "最常用的快捷键"; }
+            if root.data.shortcuts.length > 0: LongShortcuts { rows: root.data.shortcuts; grow: root.grow; }
+        }
+    }
+
+    LongSection {
+        number: "07";
+        title: "鼠标";
+        LongPanel {
+            PanelHero {
+                value: root.data.mouse;
+                decimals: root.data.mouse-decimals;
+                unit: root.data.mouse-unit;
+                live: root.live;
+            }
+            ReportStatRows { rows: root.data.mouse-rows; }
+        }
+    }
+
+    // 波波的话（页首已经有波波，这里只用引号）
+    Rectangle {
+        background: Theme.surface-2;
+        border-radius: Theme.radius-xl;
+        VerticalLayout {
+            padding: Theme.space-32;
+            spacing: Theme.space-8;
+            Label {
+                text: "“";
+                font-size: 56px;
+                font-weight: Theme.weight-bold;
+                color: Theme.accent;
+                height: 40px;
+                vertical-alignment: top;
+            }
+            Label {
+                text: root.data.summary;
+                style: Theme.heading;
+                font-size: 18px;
+                font-weight: Theme.weight-medium;
+                wrap: word-wrap;
+            }
+            Rectangle { height: Theme.space-8; }
+            HorizontalLayout {
+                Label { text: "— 波波"; style: Theme.caption; color: Theme.text-2; horizontal-stretch: 1; }
+                Label { text: root.data.signoff; style: Theme.body-strong; color: Theme.accent-strong; }
+            }
+        }
+    }
+
+    // 页脚
+    VerticalLayout {
+        spacing: Theme.space-4;
+        padding-bottom: Theme.space-8;
+        HorizontalLayout {
+            alignment: center;
+            spacing: 6px;
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    width: 18px;
+                    height: 18px;
+                    source: @image-url("../../../../assets/logo.svg");
+                    accessible-role: none;
+                }
+            }
+            Label { text: "Echo"; style: Theme.heading; }
+        }
+        Label {
+            text: "你和 Windows 的每一天，都值得被记住。";
+            style: Theme.caption;
+            color: Theme.text-2;
+            horizontal-alignment: center;
+        }
+        Label {
+            text: root.data.footer;
+            style: Theme.caption;
+            color: Theme.text-3;
+            horizontal-alignment: center;
+        }
+    }
+}

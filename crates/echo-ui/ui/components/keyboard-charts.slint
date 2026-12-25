@@ -1,0 +1,232 @@
+// 键盘统计页的图表：快捷键排行行、24 小时敲击分布、鼠标分区的一格。
+//
+// 入场动画：页面传入 `grow`（0 → 1，400ms，同页只播放一次），图表按它生长；之后数据变化时各自 400ms 过渡。
+
+import { Theme } from "../theme.slint";
+import { Label, Icon } from "basics.slint";
+import { ProgressBar, Keycap } from "card.slint";
+import { Tooltip } from "tooltip.slint";
+import { TabularNumber } from "number.slint";
+
+/// 快捷键排行的一行，例如 [Ctrl] + [C]。
+export struct KeyboardShortcut {
+    keys: [string],
+    count: string,
+    /// 相对第一名（0–1）
+    value: float,
+}
+
+/// 一天中某个小时的敲击量。
+export struct KeyboardHour {
+    /// 相对最忙那个小时（0–1）
+    value: float,
+    tip: string,
+}
+
+/// 快捷键排行的一行：键帽组合 + 横条 + 次数。
+export component ShortcutRow {
+    in property <KeyboardShortcut> shortcut;
+    in property <float> grow: 1;
+    /// 键帽组合那一栏的宽度（同一张卡片里对齐）
+    in property <length> combo-width: 148px;
+
+    height: Theme.control-height;
+
+    HorizontalLayout {
+        spacing: Theme.space-12;
+
+        HorizontalLayout {
+            width: root.combo-width;
+            spacing: Theme.space-4;
+            alignment: start;
+
+            for key[i] in root.shortcut.keys: HorizontalLayout {
+                spacing: Theme.space-4;
+                if i > 0: Label {
+                    text: "+";
+                    style: Theme.caption;
+                    color: Theme.text-3;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Keycap { text: key; }
+                }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            ProgressBar {
+                value: root.shortcut.value;
+                grow: root.grow;
+            }
+        }
+
+        Label {
+            text: root.shortcut.count;
+            style: Theme.body-strong;
+            horizontal-alignment: right;
+            min-width: 52px;
+        }
+    }
+}
+
+/// 24 根柱子（单系列，强调色），柱顶圆角 4，0 / 6 / 12 / 18 刻度。
+export component HourBars {
+    in property <[KeyboardHour]> hours;
+    in property <float> grow: 1;
+
+    min-height: 168px;
+    vertical-stretch: 1;
+
+    VerticalLayout {
+        spacing: Theme.space-8;
+
+        chart := Rectangle {
+            vertical-stretch: 1;
+            min-height: 132px;
+
+            property <length> col-w: self.width / max(1, root.hours.length);
+
+            // 网格线：顶部和中间一条虚线感的细线，底部实线基线
+            for f in [0, 0.5]: Rectangle {
+                y: Theme.space-8 + (chart.height - Theme.space-8) * f;
+                height: 1px;
+                background: Theme.border;
+                opacity: 0.6;
+            }
+            Rectangle {
+                y: chart.height - 1px;
+                height: 1px;
+                background: Theme.border;
+            }
+
+            for hour[i] in root.hours: Rectangle {
+                x: i * chart.col-w;
+                width: chart.col-w;
+
+                ta := TouchArea { }
+
+                Rectangle {
+                    x: 1px;
+                    width: parent.width - 2px;
+                    border-radius: Theme.radius-xs;
+                    background: ta.has-hover ? Theme.surface-hover : Theme.transparent;
+                    animate background { duration: Theme.dur-micro; easing: Theme.ease; }
+                }
+
+                Rectangle {
+                    property <length> room: chart.height - Theme.space-8;
+                    // 柱宽 : 间距 ≈ 3 : 2
+                    width: parent.width * 0.6;
+                    x: (parent.width - self.width) / 2;
+                    property <float> fraction: min(1, hour.value);
+                    animate fraction { duration: Theme.move-number; easing: Theme.ease; }
+                    height: self.fraction <= 0 ? 0px
+                        : max(Theme.radius-xs, self.room * self.fraction * root.grow);
+                    y: chart.height - self.height;
+                    border-top-left-radius: Theme.radius-xs;
+                    border-top-right-radius: Theme.radius-xs;
+                    background: Theme.accent;
+                }
+
+                Tooltip {
+                    text: hour.tip;
+                    active: ta.has-hover;
+                }
+            }
+        }
+
+        // 刻度：0 / 6 / 12 / 18 对齐对应柱子的中心
+        Rectangle {
+            height: Theme.caption.line-height;
+            for t in [0, 6, 12, 18]: Label {
+                x: (t + 0.5) * chart.col-w - self.width / 2;
+                width: Theme.space-32;
+                text: t;
+                style: Theme.caption;
+                color: Theme.text-3;
+                horizontal-alignment: center;
+            }
+        }
+    }
+}
+
+/// 鼠标分区的一格：图标 + 标签、大数字 + 单位、可选的明细行、换算句。
+export component MouseStat {
+    in property <image> icon;
+    in property <string> label;
+    in property <float> value;
+    in property <int> decimals;
+    in property <string> unit;
+    /// 明细（例如「左键 1,234 · 右键 56 · 中键 3」）；为空时不显示
+    in property <string> detail;
+    in property <string> line;
+    in property <float> grow: 1;
+
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    min-width: 0px;
+
+    VerticalLayout {
+        spacing: Theme.space-8;
+
+        HorizontalLayout {
+            spacing: Theme.space-8;
+            alignment: start;
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                border-radius: Theme.radius-sm;
+                background: Theme.surface-2;
+                Icon {
+                    source: root.icon;
+                    size: Theme.icon-size-sm;
+                    color: Theme.text-2;
+                }
+            }
+            Label {
+                text: root.label;
+                style: Theme.body;
+                color: Theme.text-2;
+            }
+        }
+
+        HorizontalLayout {
+            alignment: start;
+            spacing: Theme.space-4;
+            TabularNumber {
+                value: root.value * root.grow;
+                decimals: root.decimals;
+                style: Theme.title;
+                animated: root.grow >= 1;
+            }
+            VerticalLayout {
+                alignment: end;
+                padding-bottom: Theme.space-4;
+                Label {
+                    text: root.unit;
+                    style: Theme.body;
+                    color: Theme.text-2;
+                }
+            }
+        }
+
+        if root.detail != "": Label {
+            text: root.detail;
+            style: Theme.caption;
+            color: Theme.text-2;
+            overflow: elide;
+        }
+
+        Rectangle { vertical-stretch: 1; }
+
+        Label {
+            text: root.line;
+            style: Theme.caption;
+            color: Theme.text-3;
+            wrap: word-wrap;
+        }
+    }
+}

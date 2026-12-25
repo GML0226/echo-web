@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Echo Web Time</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="popup">
+      <header class="masthead">
+        <div class="brand">
+          <img class="brand-mark" src="icons/icon32.png" width="32" height="32" alt="" />
+          <div class="brand-copy">
+            <p class="eyebrow">Echo Web Time</p>
+            <h1>网页时间</h1>
+          </div>
+        </div>
+        <div class="status" id="status" data-tone="wait" role="status" aria-live="polite">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="status-label">正在连接</span>
+        </div>
+      </header>
+
+      <section class="now" aria-labelledby="now-heading">
+        <p class="section-kicker" id="now-heading">此刻正在统计</p>
+        <p class="now-title" id="page-title">等待读取状态…</p>
+        <p class="now-domain" id="page-domain" hidden></p>
+        <p class="status-detail" id="status-detail">正在连接本机 Echo…</p>
+      </section>
+
+      <div class="ledger" aria-label="待发送记录">
+        <span class="ledger-label">待发送</span>
+        <span class="ledger-value"><span id="pending-count">0</span><span class="ledger-unit"> 条</span></span>
+        <span class="ledger-note" id="pending-note">全部已确认</span>
+      </div>
+
+      <hr class="rule" />
+
+      <section class="settings" aria-labelledby="settings-heading">
+        <div class="section-head">
+          <h2 id="settings-heading">连接与暂停</h2>
+          <span class="section-note">只连接本机</span>
+        </div>
+
+        <form id="settings-form" novalidate>
+          <div class="field-row">
+            <label for="port">端口</label>
+            <input
+              id="port"
+              name="port"
+              type="number"
+              inputmode="numeric"
+              min="1"
+              max="65535"
+              step="1"
+              value="19808"
+              autocomplete="off"
+              spellcheck="false"
+              aria-describedby="port-hint"
+            />
+          </div>
+          <p class="field-hint" id="port-hint">默认 19808，对应本机 EchoDaemon 的 Web 统计端口。</p>
+
+          <div class="field-row">
+            <label for="token">访问令牌</label>
+            <input
+              id="token"
+              name="token"
+              type="password"
+              value=""
+              placeholder="未设置（可留空）"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+              aria-describedby="token-hint"
+            />
+          </div>
+          <p class="field-hint" id="token-hint">可留空。只在 hello 握手中发给本机 Echo，不会写进连接地址。</p>
+
+          <label class="field-row field-row-check" for="idle-pause">
+            <span class="check-copy">
+              <span class="check-title">离开电脑自动暂停</span>
+              <span class="check-sub">5 分钟无键盘或鼠标输入后暂停计时</span>
+            </span>
+            <input id="idle-pause" name="idlePause" type="checkbox" checked />
+          </label>
+
+          <p class="form-message" id="form-message" role="status" aria-live="polite"></p>
+
+          <div class="actions">
+            <button type="submit" class="btn btn-primary" id="save-button">保存并重连</button>
+            <button type="button" class="btn btn-quiet" id="reset-button">恢复默认</button>
+          </div>
+        </form>
+      </section>
+
+      <footer class="privacy">
+        <p><strong>只统计焦点标签页</strong>，数据只发到本机 Echo。</p>
+        <p>不读取页面内容、输入、密码或 Cookie。网址只保留协议、主机与路径，去掉参数和 # 片段。</p>
+      </footer>
+    </main>
+
+    <script src="shared/ext-api.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>

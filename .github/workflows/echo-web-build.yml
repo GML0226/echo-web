@@ -1,0 +1,88 @@
+# 云构建：推送 main 或手动触发 → 运行测试 → 构建 Windows 安装包与浏览器扩展 → 上传 Actions 产物。
+# 不需要在本地安装 Rust、Visual Studio 或 Inno Setup；在 GitHub Actions 页面下载 Artifacts 即可。
+name: echo-web-build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: echo-web-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.94"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: echo-web-build
+
+      - name: 运行 echo-core 单元测试
+        shell: pwsh
+        run: cargo test -p echo-core
+
+      - name: 运行 Echo Web Time 扩展测试
+        shell: pwsh
+        run: node --test WebExtensions/Echo/tests/
+
+      - name: 准备 Inno Setup 与简体中文语言文件
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          $lang = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\Languages\ChineseSimplified.isl'
+          if (-not (Test-Path $lang)) {
+            Invoke-WebRequest -UseBasicParsing -OutFile installer/ChineseSimplified.isl `
+              -Uri 'https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/ChineseSimplified.isl'
+          }
+
+      - name: 构建 Echo 并生成安装包
+        shell: pwsh
+        run: ./scripts/package.ps1
+
+      - name: 打包 Echo Web Time 扩展
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path WebExtensions/Echo/chrome/* -DestinationPath dist/Echo-Web-Time-chrome.zip -Force
+          Compress-Archive -Path WebExtensions/Echo/firefox/* -DestinationPath dist/Echo-Web-Time-firefox.zip -Force
+
+      - name: 计算校验和并列出产物
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem dist -File | Where-Object { $_.Name -ne 'SHA256SUMS.txt' } | Sort-Object Name
+          $lines = foreach ($f in $files) {
+            "$((Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower())  $($f.Name)"
+          }
+          $lines | Out-File -Encoding ascii dist/SHA256SUMS.txt
+          Get-ChildItem dist -File | Select-Object Name, Length
+
+      - name: 上传安装包、扩展与可执行文件
+        uses: actions/upload-artifact@v4
+        with:
+          name: Echo-Web-Build-${{ github.run_number }}
+          path: |
+            dist/Echo-Setup-*.exe
+            dist/Echo-Web-Time-chrome.zip
+            dist/Echo-Web-Time-firefox.zip
+            dist/SHA256SUMS.txt
+            target/release/EchoDaemon.exe
+            target/release/Echo.exe
+          if-no-files-found: error
+          retention-days: 30

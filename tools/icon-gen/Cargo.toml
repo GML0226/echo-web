@@ -1,0 +1,13 @@
+[package]
+name = "icon-gen"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Echo 资源工具：SVG → PNG/ICO 导出、插画抠图与 @1x/@2x 导出"
+
+# 独立项目，不并入仓库根 workspace
+[workspace]
+
+[dependencies]
+resvg = "0.45"
+image = { version = "0.25", default-features = false, features = ["png"] }

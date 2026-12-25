@@ -1,0 +1,369 @@
+---
+import Icon from "./Icon.astro";
+import Bobo from "./Bobo.astro";
+import { dicts, type Lang } from "../i18n";
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const t = dicts[lang];
+const l = t.light;
+const state = lang === "zh" ? { on: "运行中", off: "已退出" } : { on: "Running", off: "Exited" };
+---
+
+<section class="section light band" id="light" aria-labelledby="light-title">
+  <div class="wrap grid">
+    <div class="copy">
+      <p class="eyebrow reveal"><span class="eyebrow-icon"><Icon name="feather" /></span>{l.eyebrow}</p>
+      <h2 id="light-title" class="h2 reveal">{l.title}</h2>
+      <p class="lead reveal">{l.body}</p>
+
+      <dl class="stats reveal">
+        {
+          l.stats.map((s) => (
+            <div>
+              <dt>{s.label}</dt>
+              <dd class="num">
+                {s.value}
+                {s.unit && <small>{s.unit}</small>}
+              </dd>
+            </div>
+          ))
+        }
+      </dl>
+      <p class="note reveal">* {l.note}</p>
+      <ul class="stack reveal">
+        {l.stack.map((s) => <li class="chip">{s}</li>)}
+      </ul>
+    </div>
+
+    <div class="diagram reveal" data-diagram aria-hidden="true">
+      <Bobo pose="feather" size={210} class="feather" hop={false} />
+
+      <div class="proc daemon">
+        <div class="proc-head">
+          <span class="proc-name">{l.daemon.name}</span>
+          <span class="state on"><i></i>{l.daemon.tag}</span>
+        </div>
+        <p class="proc-role">{l.daemon.role}</p>
+        <p class="proc-desc">{l.daemon.desc}</p>
+        <div class="pulse-line"><span></span></div>
+      </div>
+
+      <div class="link">
+        <span class="link-line"></span>
+        <span class="link-label">{l.pipe}</span>
+        <span class="link-line"></span>
+      </div>
+
+      <div class="proc ui" data-ui>
+        <div class="proc-head">
+          <span class="proc-name">{l.ui.name}</span>
+          <span class="state" data-ui-state data-on={state.on} data-off={state.off}><i></i>{state.on}</span>
+        </div>
+        <p class="proc-role">{l.ui.role}</p>
+        <p class="proc-desc">{l.ui.desc}</p>
+        <div class="mini-window">
+          <span></span><span></span><span></span>
+        </div>
+      </div>
+
+      <div class="db">
+        <svg viewBox="0 0 40 46" width="34" height="40"
+          ><ellipse cx="20" cy="8" rx="16" ry="6"></ellipse><path d="M4 8v28c0 3.3 7.2 6 16 6s16-2.7 16-6V8"></path><path
+            d="M4 22c0 3.3 7.2 6 16 6s16-2.7 16-6"></path></svg
+        >
+        <span>{l.db}</span>
+        <span class="tag">{t.privacy.promises[1]!.title}</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+  // 界面进程「按需」：每隔几秒打开、关闭一次，表示关掉就彻底退出
+  document.querySelectorAll<HTMLElement>("[data-diagram]").forEach((d) => {
+    const ui = d.querySelector<HTMLElement>("[data-ui]")!;
+    const st = d.querySelector<HTMLElement>("[data-ui-state]")!;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    let on = true;
+    let timer = 0;
+    const tick = () => {
+      on = !on;
+      ui.classList.toggle("is-off", !on);
+      st.lastChild!.textContent = (on ? st.dataset.on : st.dataset.off) ?? "";
+      st.classList.toggle("on", on);
+      timer = window.setTimeout(tick, on ? 3600 : 2200);
+    };
+    new IntersectionObserver(([e]) => {
+      if (e!.isIntersecting && !timer) timer = window.setTimeout(tick, 2400);
+      if (!e!.isIntersecting) {
+        clearTimeout(timer);
+        timer = 0;
+      }
+    }).observe(d);
+    st.classList.add("on");
+  });
+</script>
+
+<style>
+  .grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 72px;
+    align-items: center;
+  }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(3, auto);
+    justify-content: start;
+    gap: 40px;
+    margin: 40px 0 0;
+  }
+  .stats div {
+    display: flex;
+    flex-direction: column-reverse;
+    gap: 2px;
+  }
+  .stats dt {
+    font-size: 13px;
+    color: var(--text-2);
+  }
+  .stats dd {
+    margin: 0;
+    font-size: 44px;
+    line-height: 1.1;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .stats small {
+    font-size: 16px;
+    color: var(--text-2);
+    margin-left: 4px;
+    letter-spacing: 0;
+  }
+  .note {
+    margin-top: 16px;
+    font-size: 12px;
+    color: var(--text-3);
+    max-width: 460px;
+  }
+  .stack {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 24px;
+  }
+  .stack .chip {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    height: 28px;
+    font-size: 13px;
+    color: var(--text);
+  }
+
+  .diagram {
+    position: relative;
+    display: grid;
+    gap: 0;
+    padding-top: 80px;
+  }
+  .diagram :global(.feather) {
+    position: absolute;
+    right: -12px;
+    top: -60px;
+    width: 210px;
+    animation: drift 6s ease-in-out infinite;
+  }
+  @keyframes drift {
+    0%,
+    100% {
+      translate: 0 0;
+      rotate: 0deg;
+    }
+    50% {
+      translate: -6px -10px;
+      rotate: -3deg;
+    }
+  }
+  .proc {
+    position: relative;
+    padding: 18px 20px;
+    border-radius: var(--r-lg);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-card);
+    transition:
+      opacity var(--dur-page) var(--ease),
+      transform var(--dur-page) var(--ease),
+      border-color var(--dur-page) var(--ease);
+  }
+  .proc.daemon {
+    width: 78%;
+  }
+  .proc.ui {
+    width: 78%;
+    justify-self: end;
+  }
+  .proc.ui:global(.is-off) {
+    opacity: 0.5;
+    transform: scale(0.98);
+    border-style: dashed;
+    box-shadow: none;
+  }
+  .proc-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .proc-name {
+    font-family: var(--font-mono);
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .state {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text-3);
+    font-weight: 600;
+  }
+  .state i {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--text-3);
+  }
+  .state:global(.on) {
+    color: var(--success);
+  }
+  .state:global(.on) i {
+    background: var(--success);
+  }
+  .proc-role {
+    margin-top: 10px;
+    font-size: 16px;
+    font-weight: 700;
+  }
+  .proc-desc {
+    font-size: 13px;
+    color: var(--text-2);
+  }
+  .pulse-line {
+    position: relative;
+    height: 2px;
+    margin-top: 14px;
+    border-radius: 2px;
+    background: var(--surface-2);
+    overflow: hidden;
+  }
+  .pulse-line span {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 24%;
+    border-radius: inherit;
+    background: var(--success);
+    animation: scan 3.2s var(--ease) infinite;
+  }
+  @keyframes scan {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(420%);
+    }
+  }
+  .mini-window {
+    display: flex;
+    gap: 6px;
+    margin-top: 14px;
+  }
+  .mini-window span {
+    height: 6px;
+    border-radius: 3px;
+    background: var(--accent);
+    flex: 2;
+  }
+  .mini-window span + span {
+    background: var(--surface-2);
+    flex: 3;
+  }
+  .link {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 10px;
+    width: 60%;
+    justify-self: center;
+    height: 64px;
+  }
+  .link-line {
+    border-top: 1px dashed var(--border-strong);
+  }
+  .link-label {
+    font-size: 12px;
+    color: var(--text-2);
+    padding: 3px 10px;
+    border-radius: var(--r-full);
+    border: 1px solid var(--border);
+    background: var(--bg-sidebar);
+    white-space: nowrap;
+  }
+  .db {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 20px;
+    padding: 12px 16px;
+    width: max-content;
+    border-radius: var(--r-md);
+    border: 1px dashed var(--border-strong);
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .db svg {
+    fill: none;
+    stroke: var(--text-2);
+    stroke-width: 1.75;
+  }
+  .db .tag {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--success);
+  }
+
+  @media (max-width: 980px) {
+    .grid {
+      grid-template-columns: 1fr;
+      gap: 40px;
+    }
+    .stats {
+      gap: 28px;
+    }
+    .stats dd {
+      font-size: 36px;
+    }
+  }
+  @media (max-width: 560px) {
+    .stats {
+      grid-template-columns: repeat(2, auto);
+    }
+    .proc.daemon,
+    .proc.ui {
+      width: 92%;
+    }
+    .diagram :global(.feather) {
+      width: 150px;
+      top: -20px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .diagram :global(.feather),
+    .pulse-line span {
+      animation: none;
+    }
+  }
+</style>

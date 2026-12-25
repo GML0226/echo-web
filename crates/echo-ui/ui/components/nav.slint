@@ -1,0 +1,331 @@
+// 侧边栏导航项与自绘标题栏。
+
+import { Theme } from "../theme.slint";
+import { Label, Icon, FocusRing, KeyboardFocus } from "basics.slint";
+import { Tooltip } from "tooltip.slint";
+
+/// 导航图标的悬停微动效，每个图标一种，动作贴合图标含义。
+export enum NavMotion {
+    /// 不动
+    none,
+    /// 主页：轻轻跳两下，第二下更低
+    hop,
+    /// 屏幕：以底座为轴左右晃一晃
+    tilt,
+    /// 键盘：像按键一样按下再回弹
+    press,
+    /// 铃铛：以挂点为轴摇铃，逐渐停下
+    ring,
+    /// 齿轮：带回弹地转过两个齿（120°，与 6 齿对称，结束姿态和起点一致）
+    spin,
+}
+
+/// 固定图标栏保留页面名提示和快捷键。
+///
+/// 动效：鼠标移入（或页面被选中）时播放一次 `phase` 0→1，各动作把 `phase` 映射成位移 / 旋转 / 缩放，
+/// `phase` 为 0 和 1 时都是静止姿态，所以播完瞬间归零看不出来，也不会持续重绘。
+/// 系统「减少动画」打开时不播放。FemtoVG / Skia 支持旋转缩放；软件渲染器回退时只保留位移。
+export component NavItem {
+    in property <image> icon;
+    in property <string> text;
+    in property <bool> selected;
+    /// 悬停提示里显示的快捷键，例如 "Ctrl+1"
+    in property <string> shortcut;
+    in property <NavMotion> motion: NavMotion.none;
+    callback clicked();
+
+    height: Theme.nav-item-height;
+
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
+
+    /// 一次动效的时长
+    property <duration> motion-duration: root.motion == NavMotion.spin ? 720ms : 640ms;
+    property <bool> playing;
+    property <float> phase: root.playing ? 1 : 0;
+    animate phase { duration: root.playing ? root.motion-duration : 0ms; easing: linear; }
+    /// 线性衰减包络：动作越往后越轻
+    property <float> damp: 1 - root.phase;
+    property <angle> turn: root.phase * 360deg;
+
+    // 动作 → 变换。值都很小：图标 20px，位移不超过 4px，角度不超过 14°（齿轮除外）。
+    property <length> motion-y: root.motion == NavMotion.hop ? -4.5px * abs(sin(root.turn)) * root.damp
+        : root.motion == NavMotion.press ? 1.5px * sin(root.turn * 1.5) * root.damp
+        : 0px;
+    property <angle> motion-rotation: root.motion == NavMotion.tilt ? 10deg * sin(root.turn * 2.5) * root.damp
+        : root.motion == NavMotion.ring ? 14deg * sin(root.turn * 4) * root.damp
+        : root.motion == NavMotion.spin ? 120deg * root.spin-progress
+        : 0deg;
+    property <float> motion-scale-x: root.motion == NavMotion.hop ? 1 + 0.06 * sin(root.turn * 2) * root.damp
+        : root.motion == NavMotion.press ? 1 + 0.06 * sin(root.turn * 1.5) * root.damp
+        : 1;
+    property <float> motion-scale-y: root.motion == NavMotion.hop ? 1 - 0.06 * sin(root.turn * 2) * root.damp
+        : root.motion == NavMotion.press ? 1 - 0.14 * sin(root.turn * 1.5) * root.damp
+        : 1;
+    /// easeOutBack：先冲过一点再回到终点
+    property <float> back-t: root.phase - 1;
+    property <float> spin-progress: 1 + 2.4 * root.back-t * root.back-t * root.back-t + 1.4 * root.back-t * root.back-t;
+    /// 按住时整体略微缩小，松开回弹
+    property <float> press-scale: ta.pressed && !Theme.reduce-motion ? 0.88 : 1;
+    animate press-scale { duration: Theme.move-fast; easing: ease-out-back; }
+
+    function play() {
+        if root.motion != NavMotion.none && !root.playing && !Theme.reduce-motion {
+            root.playing = true;
+        }
+    }
+
+    changed selected => {
+        if root.selected { root.play(); }
+    }
+
+    Timer {
+        // 比动画稍长一点，保证归零时已经停在终点
+        interval: root.motion-duration + 40ms;
+        running: root.playing;
+        triggered => { root.playing = false; }
+    }
+
+    Rectangle {
+        border-radius: Theme.radius-md;
+        // 选中底色由侧边栏的共享指示块画（app.slint），这里只管悬停和按下
+        background: ta.pressed ? Theme.sidebar-pressed
+            : root.selected ? Theme.transparent
+            : ta.has-hover ? Theme.sidebar-hover
+            : Theme.transparent;
+        animate background { duration: Theme.dur-micro; easing: Theme.ease; }
+    }
+
+    // 两种状态复用各自的着色纹理。切换路由只改可见性，避免重新栅格化所有导航图标。
+    glyph := Rectangle {
+        width: Theme.icon-size;
+        height: Theme.icon-size;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2 + root.motion-y;
+        transform-rotation: root.motion-rotation;
+        transform-scale-x: root.motion-scale-x * root.press-scale * 100%;
+        transform-scale-y: root.motion-scale-y * root.press-scale * 100%;
+        // 屏幕以底座晃，铃铛以挂点摇，其余绕中心
+        transform-origin: {
+            x: self.width / 2,
+            y: root.motion == NavMotion.tilt ? self.height
+                : root.motion == NavMotion.ring ? 1px
+                : root.motion == NavMotion.hop || root.motion == NavMotion.press ? self.height
+                : self.height / 2,
+        };
+
+        Icon {
+            visible: !root.selected;
+            source: root.icon;
+            color: ta.has-hover ? Theme.text : Theme.sidebar-icon;
+        }
+        Icon {
+            visible: root.selected;
+            source: root.icon;
+            color: Theme.accent-strong;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+        changed has-hover => {
+            if self.has-hover { root.play(); }
+        }
+    }
+
+    focus := KeyboardFocus {
+        activated => { root.clicked(); }
+    }
+
+    FocusRing { show: focus.show-ring; radius: Theme.radius-md; }
+    Tooltip {
+        prefer-side: true;
+        text: root.text + "   " + root.shortcut;
+        active: ta.has-hover && !ta.pressed;
+    }
+}
+
+/// 窗口状态与操作。Rust 侧（src/window.rs）负责写入状态、实现回调。
+export global Chrome {
+    /// 窗口是否最大化（决定最大化 / 还原图标）
+    in-out property <bool> maximized;
+    /// 窗口是否为前台活动窗口（非活动时标题栏图标变淡）
+    in-out property <bool> active: true;
+    /// 最大化按钮区域由系统命中测试（HTMAXBUTTON，Win11 贴靠布局菜单），鼠标消息不经过 Slint，
+    /// 悬停 / 按下状态由 Rust 从 WM_NC* 消息同步过来。
+    in-out property <bool> max-hover;
+    in-out property <bool> max-pressed;
+
+    callback minimize();
+    callback toggle-maximize();
+    callback close();
+}
+
+enum CaptionKind { minimize, maximize, close }
+
+component CaptionButton {
+    in property <CaptionKind> kind;
+    /// 由外部（Rust 的 WM_NC* 处理）同步的悬停 / 按下状态，只用于最大化按钮
+    in property <bool> external-hover;
+    in property <bool> external-down;
+    callback clicked();
+
+    property <bool> hover: ta.has-hover || root.external-hover;
+    property <bool> down: ta.pressed || root.external-down;
+    property <bool> is-close: root.kind == CaptionKind.close;
+    property <color> bg: root.is-close
+        ? (root.down ? Theme.close-pressed : root.hover ? Theme.close-hover : Theme.transparent)
+        : (root.down ? Theme.surface-pressed : root.hover ? Theme.surface-hover : Theme.transparent);
+    property <color> fg: root.is-close && (root.hover || root.down) ? Theme.white
+        : Chrome.active ? Theme.text : Theme.text-3;
+    /// 图标是 10×10 的线性符号，1px 线宽（与 Windows 标题栏一致的克制尺寸）
+    property <length> glyph: 10px;
+
+    width: Theme.caption-button-width;
+    height: Theme.titlebar-height;
+
+    accessible-role: button;
+    accessible-label: root.kind == CaptionKind.minimize ? "最小化"
+        : root.kind == CaptionKind.close ? "关闭"
+        : Chrome.maximized ? "还原" : "最大化";
+    accessible-action-default => { root.clicked(); }
+
+    Rectangle {
+        background: root.bg;
+        animate background { duration: Theme.dur-micro; easing: Theme.ease; }
+    }
+
+    Rectangle {
+        x: (parent.width - root.glyph) / 2;
+        y: (parent.height - root.glyph) / 2;
+        width: root.glyph;
+        height: root.glyph;
+
+        // 最小化：一条横线
+        if root.kind == CaptionKind.minimize: Rectangle {
+            x: 0;
+            y: 5px;
+            width: parent.width;
+            height: 1px;
+            background: root.fg;
+        }
+
+        // 最大化：圆角方框
+        if root.kind == CaptionKind.maximize && !Chrome.maximized: Rectangle {
+            border-width: 1px;
+            border-radius: 1.5px;
+            border-color: root.fg;
+        }
+
+        // 还原：前面一个方框 + 后面方框露出的「┐」
+        if root.kind == CaptionKind.maximize && Chrome.maximized: Rectangle {
+            Rectangle {
+                x: 0;
+                y: 2px;
+                width: 8px;
+                height: 8px;
+                border-width: 1px;
+                border-radius: 1.5px;
+                border-color: root.fg;
+            }
+            Path {
+                x: 0;
+                y: 0;
+                width: 10px;
+                height: 10px;
+                viewbox-x: 0;
+                viewbox-y: 0;
+                viewbox-width: 10;
+                viewbox-height: 10;
+                commands: "M 2.5 2 L 2.5 0.5 L 9.5 0.5 L 9.5 7.5 L 8 7.5";
+                stroke: root.fg;
+                stroke-width: 1px;
+            }
+        }
+
+        // 关闭：叉
+        if root.kind == CaptionKind.close: Path {
+            x: 0;
+            y: 0;
+            width: 10px;
+            height: 10px;
+            viewbox-x: 0;
+            viewbox-y: 0;
+            viewbox-width: 10;
+            viewbox-height: 10;
+            commands: "M 0.5 0.5 L 9.5 9.5 M 9.5 0.5 L 0.5 9.5";
+            stroke: root.fg;
+            stroke-width: 1px;
+        }
+    }
+
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+/// 自绘标题栏（高 40）：右侧最小化 / 最大化 / 关闭，每个 46×40。空白处由系统命中测试为可拖动区域。
+/// 注意：窗口顶部 40px 高的整条区域（包括侧边栏顶部）除了这三个按钮都是拖动区，不接收鼠标，
+/// 不要在里面放可交互元素（src/window.rs 的命中测试按这个约定计算）。
+export component TitleBar inherits Rectangle {
+    in property <string> detail;
+    height: Theme.titlebar-height;
+    background: Theme.bg-sidebar;
+
+    // 标志与导航图标共用中线，分隔线从内容区左缘开始。
+    Rectangle {
+        x: Theme.sidebar-width;
+        y: parent.height - 1px;
+        width: parent.width - self.x;
+        height: 1px;
+        background: Theme.border;
+    }
+    HorizontalLayout {
+        padding-left: (Theme.sidebar-width - 26px) / 2;
+        cross-axis-alignment: center;
+        spacing: Theme.space-12;
+        Image {
+            width: 26px;
+            height: 26px;
+            source: @image-url("../../../../assets/logo.svg");
+            accessible-role: none;
+        }
+        Label {
+            text: "Echo";
+            style: Theme.heading;
+            color: Chrome.active ? Theme.text : Theme.text-2;
+        }
+        Label {
+            horizontal-stretch: 1;
+            text: root.detail;
+            style: Theme.caption;
+            color: Theme.text-2;
+            overflow: elide;
+        }
+        Rectangle { width: 3 * Theme.caption-button-width; }
+    }
+
+    HorizontalLayout {
+        alignment: end;
+        spacing: 0;
+
+        CaptionButton {
+            kind: CaptionKind.minimize;
+            clicked => { Chrome.minimize(); }
+        }
+        CaptionButton {
+            kind: CaptionKind.maximize;
+            external-hover: Chrome.max-hover;
+            external-down: Chrome.max-pressed;
+            // 正常情况下这里收不到鼠标（HTMAXBUTTON）；万一子类化失败，Slint 自己的点击仍然可用
+            clicked => { Chrome.toggle-maximize(); }
+        }
+        CaptionButton {
+            kind: CaptionKind.close;
+            clicked => { Chrome.close(); }
+        }
+    }
+}

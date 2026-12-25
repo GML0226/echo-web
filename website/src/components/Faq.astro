@@ -1,0 +1,134 @@
+---
+// 问答：Notion 式的折叠块（原生 <details>，无 JS 也能用）。
+import Icon from "./Icon.astro";
+import Bobo from "./Bobo.astro";
+import { dicts, type Lang } from "../i18n";
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const t = dicts[lang];
+const f = t.faq;
+---
+
+<section class="section faq band" id="faq" aria-labelledby="faq-title">
+  <div class="wrap grid">
+    <div class="side">
+      <p class="eyebrow reveal"><span class="eyebrow-icon"><Icon name="info" /></span>{f.eyebrow}</p>
+      <h2 id="faq-title" class="h2 reveal">{f.title}</h2>
+      <Bobo pose="empty" size={180} class="ask" />
+    </div>
+    <div class="list">
+      {
+        f.items.map((it, i) => (
+          <details class="item reveal" open={i === 0} style={`--delay:${i * 40}ms`}>
+            <summary>
+              <span class="tri" aria-hidden="true">
+                <Icon name="chevron-right" size={16} />
+              </span>
+              {it.q}
+            </summary>
+            <p>{it.a}</p>
+          </details>
+        ))
+      }
+    </div>
+  </div>
+</section>
+
+<style>
+  .grid {
+    display: grid;
+    grid-template-columns: minmax(0, 4fr) minmax(0, 7fr);
+    gap: 64px;
+  }
+  .side {
+    position: sticky;
+    top: 120px;
+    align-self: start;
+  }
+  .side :global(.ask) {
+    width: 180px;
+    margin-top: 32px;
+    margin-left: -12px;
+  }
+  .list {
+    border-top: 1px solid var(--border);
+  }
+  .item {
+    border-bottom: 1px solid var(--border);
+  }
+  summary {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 20px 4px;
+    font-size: 18px;
+    font-weight: 600;
+    cursor: pointer;
+    list-style: none;
+    border-radius: var(--r-md);
+    transition: color var(--dur-micro) var(--ease);
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  summary:hover {
+    color: var(--accent-strong);
+  }
+  .tri {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 24px;
+    height: 24px;
+    border-radius: var(--r-sm);
+    color: var(--text-2);
+    transition:
+      transform var(--dur-state) var(--ease),
+      background-color var(--dur-micro) var(--ease);
+  }
+  summary:hover .tri {
+    background: var(--surface-hover);
+  }
+  .item[open] .tri {
+    transform: rotate(90deg);
+  }
+  .item p {
+    padding: 0 4px 22px 38px;
+    font-size: 16px;
+    line-height: 1.8;
+    color: var(--text-2);
+    max-width: 680px;
+  }
+  .item[open] p {
+    animation: open var(--dur-state) var(--ease);
+  }
+  @keyframes open {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+  }
+  @media (max-width: 900px) {
+    .grid {
+      grid-template-columns: 1fr;
+      gap: 32px;
+    }
+    .side {
+      position: relative;
+      top: 0;
+    }
+    .side :global(.ask) {
+      position: absolute;
+      right: 0;
+      top: -30px;
+      width: 120px;
+      margin: 0;
+    }
+    summary {
+      font-size: 16px;
+    }
+  }
+</style>

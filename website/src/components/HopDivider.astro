@@ -1,0 +1,97 @@
+---
+// 分区转场：滚动经过时，波波沿着一条虚线从左跳到右（位置跟滚动走，落地时挤压、腾空时拉伸）。
+// 只有波波可以弹跳；减少动态效果时它安静地坐在线的中间。
+import Bobo from "./Bobo.astro";
+---
+
+<div class="hop" data-hop aria-hidden="true">
+  <div class="wrap hop-in">
+    <span class="line"></span>
+    <span class="shadow" data-hop-shadow></span>
+    <span class="rider" data-hop-rider>
+      <Bobo pose="hop" size={110} hop={false} />
+    </span>
+  </div>
+</div>
+
+<script>
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+  document.querySelectorAll<HTMLElement>("[data-hop]").forEach((el) => {
+    const rider = el.querySelector<HTMLElement>("[data-hop-rider]")!;
+    const shadow = el.querySelector<HTMLElement>("[data-hop-shadow]")!;
+    const track = el.querySelector<HTMLElement>(".hop-in")!;
+    const HOPS = 4;
+    let raf = 0;
+    const update = () => {
+      raf = 0;
+      const r = el.getBoundingClientRect();
+      const vh = window.innerHeight;
+      // 进入视口底部时 p = 0，离开视口顶部时 p = 1
+      const p = reduce.matches ? 0.5 : Math.min(1, Math.max(0, (vh - r.top) / (vh + r.height)));
+      const w = track.clientWidth - 48 - rider.offsetWidth;
+      const x = 24 + w * p;
+      const phase = (p * HOPS) % 1;
+      const air = Math.sin(Math.PI * phase); // 0 落地 → 1 最高点
+      const y = reduce.matches ? 0 : -air * 46;
+      // 落地瞬间挤压，腾空时拉伸
+      const squash = reduce.matches ? 1 : 1 - Math.pow(1 - air, 6) * 0.16 + air * 0.04;
+      const stretchX = 2 - squash;
+      const tilt = reduce.matches ? 0 : (phase - 0.5) * 10;
+      rider.style.transform = `translate3d(${x}px, ${y}px, 0) rotate(${tilt}deg) scale(${stretchX}, ${squash})`;
+      shadow.style.transform = `translateX(${x + rider.offsetWidth / 2 - 30}px) scale(${1 - air * 0.45})`;
+      shadow.style.opacity = String(0.9 - air * 0.5);
+    };
+    const queue = () => {
+      if (!raf) raf = requestAnimationFrame(update);
+    };
+    window.addEventListener("scroll", queue, { passive: true });
+    window.addEventListener("resize", queue, { passive: true });
+    update();
+  });
+</script>
+
+<style>
+  .hop {
+    position: relative;
+    height: 150px;
+    overflow: hidden;
+  }
+  .hop-in {
+    position: relative;
+    height: 100%;
+  }
+  .line {
+    position: absolute;
+    left: 24px;
+    right: 24px;
+    bottom: 28px;
+    border-top: 1px dashed var(--border-strong);
+  }
+  @media (min-width: 768px) {
+    .line {
+      left: 40px;
+      right: 40px;
+    }
+  }
+  .rider {
+    position: absolute;
+    left: 0;
+    bottom: 26px;
+    width: 110px;
+    transform-origin: 50% 100%;
+    will-change: transform;
+  }
+  .rider :global(.bobo) {
+    width: 110px;
+  }
+  .shadow {
+    position: absolute;
+    left: 0;
+    bottom: 22px;
+    width: 60px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--border-strong);
+    will-change: transform;
+  }
+</style>

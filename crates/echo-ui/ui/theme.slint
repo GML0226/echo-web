@@ -1,0 +1,288 @@
+// Echo 设计 token（docs/DESIGN.md 第 1–3、7、8 节）。
+//
+// 规则：整个界面只有这个文件里出现字面色值。页面和组件一律通过 `Theme.xxx` 取值。
+// Rust 侧只写 4 个输入属性：`dark`、`accent-preset`、`system-reduce-motion`、`font-family`（见 src/theme.rs）。
+
+/// 一档文字样式（字号 / 行高 / 字重）。
+export struct TextStyle {
+    size: length,
+    line-height: length,
+    weight: int,
+}
+
+/// 一层阴影。
+export struct ShadowStyle {
+    x: length,
+    y: length,
+    blur: length,
+    color: color,
+}
+
+/// 一个强调色预设（DESIGN.md 1.2）。`*-dark` 是深色模式下的取值（在原表基础上为暗底提亮，保证对比度）。
+export struct AccentSet {
+    accent: color,
+    strong: color,
+    soft: color,
+    accent-dark: color,
+    strong-dark: color,
+    soft-dark: color,
+    on-accent: color,
+}
+
+export global Theme {
+    // ------------------------------------------------------------ 输入（Rust 设置）
+
+    /// 深色模式。主题选「跟随系统」时由 Rust 读注册表 AppsUseLightTheme 并监听 WM_SETTINGCHANGE。
+    in-out property <bool> dark: false;
+    /// 强调色预设序号 0–5，顺序与 echo_core::config::AccentPreset::ALL 一致：杏橘 / 薄荷 / 晴空 / 莓果 / 琥珀 / 石墨。
+    in-out property <int> accent-preset: 0;
+    /// 系统「动画效果」关闭时为 true：去掉位移类动画，只保留淡入淡出。
+    in-out property <bool> system-reduce-motion: false;
+    in-out property <bool> preview-reduce-motion: false;
+    out property <bool> reduce-motion: system-reduce-motion || preview-reduce-motion;
+    /// 界面字体家族。HarmonyOS Sans SC 三个字重齐全时用它，否则回退到 Microsoft YaHei UI（见 src/fonts.rs）。
+    in-out property <string> font-family: "Microsoft YaHei UI";
+
+    // ------------------------------------------------------------ 1.1 中性色
+
+    // 结构参照 Notion：内容区是干净的纸面（几乎纯白），侧边栏是一层暖灰；层级靠描边和排版，不靠阴影。
+
+    // 外观选择器同时展示两种主题。
+    out property <color> canvas-dark: #191817;
+    out property <color> canvas-light: #FFFFFF;
+    out property <color> bg: dark ? canvas-dark : canvas-light;
+    out property <color> bg-sidebar: dark ? #1F1E1C : #F7F6F3;
+    out property <color> surface: dark ? #201F1D : #FFFFFF;
+    out property <color> surface-2: dark ? #292826 : #F6F5F2;
+    out property <color> surface-hover: dark ? #2C2B28 : #F0EFEB;
+    /// 按下态：在 surface-hover 基础上再深一点
+    out property <color> surface-pressed: dark ? #34322F : #E8E6E1;
+    out property <color> border: dark ? #302E2B : #EAE7E2;
+    out property <color> border-strong: dark ? #423F3B : #DAD6CF;
+    out property <color> text: dark ? #EDEBE7 : #37352F;
+    out property <color> text-2: dark ? #B2AEA7 : #6C6963;
+    out property <color> text-3: dark ? #716D67 : #A6A39D;
+    /// 浮起的控件底：分段控件的选中块（浅色是白，深色要比 surface-2 更亮才看得出层级）
+    out property <color> raised: dark ? #3A3835 : #FFFFFF;
+    /// 侧边栏导航项的悬停 / 按下 / 选中底（在 bg-sidebar 上，中性灰，不用强调色）
+    out property <color> sidebar-hover: dark ? #292826 : #EFEEEA;
+    out property <color> sidebar-pressed: dark ? #302E2B : #E6E4DF;
+    out property <color> sidebar-selected: dark ? #2D2B29 : #EAE8E3;
+    /// 侧边栏文字：比正文浅一档（Notion 式），选中 / 悬停时变成 text
+    out property <color> sidebar-text: dark ? #B4B0A9 : #5F5D58;
+    out property <color> sidebar-icon: dark ? #ADA9A1 : #75716B;
+    /// 纯白：开关圆点、强调色 / 危险色 / 关闭按钮上的图标
+    out property <color> white: #FFFFFF;
+    out property <color> transparent: #00000000;
+    /// 禁用控件的整体不透明度
+    out property <float> disabled-opacity: 0.4;
+
+    // ------------------------------------------------------------ 1.2 强调色
+
+    out property <[AccentSet]> accent-presets: [
+        // 杏橘（默认）
+        {
+            accent: #F27A3E, strong: #C2541C, soft: #FDEDE3,
+            accent-dark: #F27A3E, strong-dark: #F7A273, soft-dark: #3A2519,
+            on-accent: #FFFFFF,
+        },
+        // 薄荷
+        {
+            accent: #22A884, strong: #13775C, soft: #E0F4EE,
+            accent-dark: #25B08B, strong-dark: #5ECDAE, soft-dark: #16302A,
+            on-accent: #FFFFFF,
+        },
+        // 晴空
+        {
+            accent: #3D8BEA, strong: #2462B8, soft: #E6F0FC,
+            accent-dark: #4A93EE, strong-dark: #82B5F4, soft-dark: #18273B,
+            on-accent: #FFFFFF,
+        },
+        // 莓果
+        {
+            accent: #E5577A, strong: #B83457, soft: #FCE6EC,
+            accent-dark: #E8607F, strong-dark: #F294AA, soft-dark: #3A1C24,
+            on-accent: #FFFFFF,
+        },
+        // 琥珀（on-accent 用深色字）
+        {
+            accent: #E7A321, strong: #8F6206, soft: #FBF1D9,
+            accent-dark: #E7A321, strong-dark: #F0C463, soft-dark: #352A12,
+            on-accent: #1F1D1B,
+        },
+        // 石墨
+        {
+            accent: #4B5563, strong: #374151, soft: #ECEDEF,
+            accent-dark: #6B7482, strong-dark: #B3BAC5, soft-dark: #262A30,
+            on-accent: #FFFFFF,
+        },
+    ];
+    property <AccentSet> current-accent: accent-presets[max(0, min(5, accent-preset))];
+
+    /// 强调色填充：导航选中竖条、主按钮、开关开启、焦点环、单系列图表
+    out property <color> accent: dark ? current-accent.accent-dark : current-accent.accent;
+    /// 强调色作为文字 / 图标时一律用它
+    out property <color> accent-strong: dark ? current-accent.strong-dark : current-accent.strong;
+    /// 浅色选中底
+    out property <color> accent-soft: dark ? current-accent.soft-dark : current-accent.soft;
+    /// 强调色填充上的文字颜色
+    out property <color> on-accent: current-accent.on-accent;
+    /// 主按钮悬停加深 6%、按下加深 12%（深色模式反过来提亮）
+    out property <color> accent-hover: dark ? accent.brighter(0.06) : accent.darker(0.064);
+    out property <color> accent-pressed: dark ? accent.brighter(0.12) : accent.darker(0.136);
+    /// 「底唇」：主按钮、选中块下沿那一道更深的实色边（多邻国式的按压手感）
+    out property <color> accent-lip: dark ? accent.darker(0.32) : accent.darker(0.22);
+    /// 选中块的描边（浅色底上的一圈淡强调色）
+    out property <color> accent-line: dark ? accent.mix(bg-sidebar, 0.45) : accent.mix(#FFFFFF, 0.42);
+
+    // ------------------------------------------------------------ 波波（固定，不随强调色变化）
+
+    out property <color> bobo: #FF8A4C;
+    /// 波波插画的浅底（仪式卡片、Logo 底）
+    out property <color> bobo-soft: dark ? #3A2519 : #FFF1E4;
+
+    // ------------------------------------------------------------ 1.3 数据色（固定）
+
+    out property <[color]> data: [#F2894E, #4FB3A0, #5B9BE0, #E8B84A, #E58FA5, #8F86D9, #8DB872, #B9A089];
+    /// 「其他」
+    out property <color> data-other: border-strong;
+
+    /// 按应用 id 稳定取色：同一个应用在所有页面都是同一种颜色。
+    /// Rust 侧对应 `theme::data_color_index`，两边公式必须一致。
+    public pure function data-color(app-id: int) -> color {
+        data[mod(mod(app-id, 8) + 8, 8)]
+    }
+
+    /// 热力图 5 档（0 = 无数据，4 = 最多），从 surface-2 渐变到 accent。
+    public pure function heat-color(level: int) -> color {
+        level <= 0 ? surface-2 : level >= 4 ? accent : accent.mix(surface-2, 0.25 * level)
+    }
+
+    // ------------------------------------------------------------ 1.4 状态色
+
+    out property <color> success: dark ? #4CC08A : #2E9E6E;
+    out property <color> success-soft: dark ? #1A2E24 : #E3F4EC;
+    out property <color> warning: dark ? #E0A532 : #C98A0B;
+    out property <color> warning-soft: dark ? #33290F : #FBF1D9;
+    out property <color> danger: dark ? #EE6A5E : #D9483B;
+    out property <color> danger-soft: dark ? #3A1E1A : #FBE7E4;
+    out property <color> danger-hover: dark ? danger.brighter(0.06) : danger.darker(0.064);
+    out property <color> danger-pressed: dark ? danger.brighter(0.12) : danger.darker(0.136);
+    out property <color> danger-lip: danger.darker(0.25);
+
+    // ------------------------------------------------------------ 标题栏（Windows 肌肉记忆）
+
+    out property <color> close-hover: #C42B1C;
+    out property <color> close-pressed: #B3271A;
+
+    // ------------------------------------------------------------ 2. 字体
+
+    out property <int> weight-regular: 400;
+    out property <int> weight-medium: 500;
+    out property <int> weight-semibold: 600;
+    out property <int> weight-bold: 700;
+
+    /// 页面主数字
+    out property <TextStyle> display: { size: 48px, line-height: 56px, weight: 700 };
+    /// 页面标题、问候语
+    out property <TextStyle> title: { size: 30px, line-height: 40px, weight: 700 };
+    /// 卡片标题
+    out property <TextStyle> heading: { size: 16px, line-height: 24px, weight: 700 };
+    /// 卡片里的次级大数字
+    out property <TextStyle> number: { size: 30px, line-height: 38px, weight: 700 };
+    /// 正文、列表
+    out property <TextStyle> body: { size: 14px, line-height: 22px, weight: 400 };
+    /// 列表里的数值、按钮文字
+    out property <TextStyle> body-strong: { size: 14px, line-height: 22px, weight: 600 };
+    /// 分组小标题（Notion 式的灰色小字）
+    out property <TextStyle> overline: { size: 12px, line-height: 18px, weight: 600 };
+    /// 说明、坐标轴、时间戳
+    out property <TextStyle> caption: { size: 12px, line-height: 18px, weight: 400 };
+
+    // ------------------------------------------------------------ 3. 形状、间距、层级
+
+    out property <length> radius-xs: 4px;
+    out property <length> radius-sm: 6px;
+    out property <length> radius-md: 10px;
+    out property <length> radius-lg: 14px;
+    out property <length> radius-xl: 20px;
+    out property <length> radius-full: 999px;
+
+    out property <length> space-4: 4px;
+    out property <length> space-8: 8px;
+    out property <length> space-12: 12px;
+    out property <length> space-16: 16px;
+    out property <length> space-20: 20px;
+    out property <length> space-24: 24px;
+    out property <length> space-32: 32px;
+    out property <length> space-40: 40px;
+    out property <length> space-48: 48px;
+
+    out property <length> stroke: 1px;
+
+    /// 卡片「底唇」：不用模糊阴影，而是下沿一道 2px 的实色描边（配合 1px border，像一块有厚度的纸板）
+    out property <ShadowStyle> shadow-card: {
+        x: 0px, y: 2px, blur: 0px, color: border,
+    };
+    /// 可点击块（按钮、可选中的卡片）的底唇厚度
+    out property <length> lip: 3px;
+    /// 浮层阴影第一层：下拉菜单、tooltip、弹窗、仪式卡片
+    out property <ShadowStyle> shadow-pop: {
+        x: 0px, y: 8px, blur: 24px, color: dark ? #00000059 : #1F1D1B1A,
+    };
+    /// 浮层阴影第二层
+    out property <ShadowStyle> shadow-pop-2: {
+        x: 0px, y: 2px, blur: 6px, color: dark ? #00000040 : #1F1D1B0F,
+    };
+
+    // ------------------------------------------------------------ 窗口与布局（DESIGN.md 5）
+
+    out property <length> titlebar-height: 40px;
+    out property <length> caption-button-width: 46px;
+    out property <length> sidebar-width: 64px;
+    out property <length> nav-item-height: 40px;
+    out property <length> content-padding: 32px;
+    out property <length> content-max-width: 1600px;
+    out property <length> control-height: 34px;
+    out property <length> icon-size: 20px;
+    out property <length> icon-size-sm: 16px;
+
+    // ------------------------------------------------------------ 8. 动效
+
+    /// 微交互（悬停、按下）
+    out property <duration> dur-micro: 120ms;
+    /// 小组件切换（开关）
+    out property <duration> dur-fast: 150ms;
+    /// 组件状态切换（分段控件滑块、下拉展开）
+    out property <duration> dur-state: 200ms;
+    /// 页面切换
+    out property <duration> dur-page: 250ms;
+    /// 数字滚动、图表入场
+    out property <duration> dur-number: 400ms;
+    /// 减速曲线；界面不用弹跳（只有波波可以）
+    out property <easing> ease: cubic-bezier(0.2, 0, 0, 1);
+
+    /// 位移类动画的时长：系统关闭「动画效果」时为 0（只保留淡入淡出）
+    out property <duration> move-fast: reduce-motion ? 0ms : dur-fast;
+    out property <duration> move-state: reduce-motion ? 0ms : dur-state;
+    out property <duration> move-page: reduce-motion ? 0ms : dur-page;
+    out property <duration> move-number: reduce-motion ? 0ms : dur-number;
+    /// 页面切换时新页面上移的距离
+    out property <length> page-shift: reduce-motion ? 0px : 8px;
+}
+
+/// 响应式布局状态。AppWindow 在尺寸变化时更新 `window-width`，页面只读 `compact` / `grid-columns`。
+export global Layout {
+    in-out property <length> window-width: 1200px;
+    in-out property <length> window-height: 780px;
+    out property <bool> compact: content-width < 880px;
+    out property <int> grid-columns: compact ? 2 : 3;
+    /// 内容区可用宽度（已扣除侧边栏和左右内边距，且不超过最大宽度）
+    out property <length> content-width: min(
+        Theme.content-max-width,
+        window-width - Theme.sidebar-width - 1px - 2 * Theme.content-padding);
+    /// 网格里一张卡片的宽度（gap = 16px）
+    public pure function column-width(gap: length) -> length {
+        (content-width - (grid-columns - 1) * gap) / grid-columns
+    }
+}

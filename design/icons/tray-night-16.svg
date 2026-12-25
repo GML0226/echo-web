@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges">
+  <!-- 托盘图标夜间版 16px 像素对齐：闭眼 + 呆毛耷拉 -->
+  <!-- 呆毛耷拉到一侧 -->
+  <rect x="8" y="3" width="1" height="1" fill="#3A2A28"/>
+  <rect x="9" y="2" width="2" height="1" fill="#3A2A28"/>
+  <rect x="11" y="3" width="1" height="1" fill="#3A2A28"/>
+  <path d="M5 4 H11 V5 H12 V6 H13 V7 H14 V9 H15 V14 H14 V15 H2 V14 H1 V9 H2 V7 H3 V6 H4 V5 H5 Z" fill="#3A2A28"/>
+  <path d="M5 5 H11 V6 H12 V7 H13 V9 H14 V14 H2 V9 H3 V7 H4 V6 H5 Z" fill="#FF8A4C"/>
+  <rect x="3" y="13" width="11" height="1" fill="#E86A35"/>
+  <rect x="13" y="10" width="1" height="3" fill="#E86A35"/>
+  <!-- 闭眼：下弯的短线 -->
+  <rect x="4" y="9" width="1" height="1" fill="#2D2A32"/>
+  <rect x="5" y="10" width="2" height="1" fill="#2D2A32"/>
+  <rect x="7" y="9" width="1" height="1" fill="#2D2A32"/>
+  <rect x="8" y="9" width="1" height="1" fill="#2D2A32"/>
+  <rect x="9" y="10" width="2" height="1" fill="#2D2A32"/>
+  <rect x="11" y="9" width="1" height="1" fill="#2D2A32"/>
+</svg>

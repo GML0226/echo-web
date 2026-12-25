@@ -1,0 +1,8 @@
+Character "Bobo", the mascot of a Windows app called Echo. Bobo is a living echo: a small, round, soft blob creature, slightly wider and flatter at the bottom, like a mochi dumpling sitting on a table. Soft organic silhouette, but clean and well-constructed.
+Colors: solid warm apricot-orange body (#FF8A4C) with ONE flat darker shade (#E86A35) on the lower part and right side (cel shading with a hard edge, no gradient). On the belly, 2 thin, slightly lighter (#FFB27F) curved contour lines like ripples / sound waves — this is the key identifying feature.
+Outline: clean, confident vector outline of consistent medium weight in dark warm ink (#3A2A28), like a polished sticker illustration.
+One small wavy tuft on top of the head (a single "~" squiggle), same orange, outlined.
+Eyes: two simple solid ink-colored (#2D2A32) vertical oval dots, each with one tiny white highlight, set slightly apart. Flat rosy blush ovals (#FF9EAA). Tiny simple mouth line.
+Two tiny stubby arms, no fingers. No legs.
+Style: polished flat 2D vector illustration with a friendly sticker feel, in the spirit of top-tier app mascots and Japanese yuru-chara. Flat solid colors, NO gradients, NO glossy highlights, NO glow, NO 3D rendering, NO translucency, NO jelly look. A very subtle paper-grain texture is fine. Shadow: a small flat warm-gray ellipse under the body.
+When excited: 1-3 short hand-drawn arc strokes like "((  ))" beside the body in ink color (not glowing rings).

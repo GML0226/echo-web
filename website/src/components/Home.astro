@@ -1,0 +1,38 @@
+---
+import Base from "../layouts/Base.astro";
+import LangBanner from "./LangBanner.astro";
+import Nav from "./Nav.astro";
+import Hero from "./Hero.astro";
+import Diary from "./Diary.astro";
+import Features from "./Features.astro";
+import HopDivider from "./HopDivider.astro";
+import Privacy from "./Privacy.astro";
+import Lightweight from "./Lightweight.astro";
+import Gallery from "./Gallery.astro";
+import Faq from "./Faq.astro";
+import Cta from "./Cta.astro";
+import Footer from "./Footer.astro";
+import type { Lang } from "../i18n";
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+---
+
+<Base lang={lang}>
+  <LangBanner lang={lang} />
+  <Nav lang={lang} />
+  <main id="main">
+    <Hero lang={lang} />
+    <Diary lang={lang} />
+    <Features lang={lang} />
+    <HopDivider />
+    <Privacy lang={lang} />
+    <Lightweight lang={lang} />
+    <Gallery lang={lang} />
+    <Faq lang={lang} />
+    <Cta lang={lang} />
+  </main>
+  <Footer lang={lang} />
+</Base>

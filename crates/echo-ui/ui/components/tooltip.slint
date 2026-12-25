@@ -1,0 +1,136 @@
+// Tooltip：反色（text 底、bg 字），圆角 6，caption 字号，悬停 300ms 后出现。
+//
+// 实现：所有 tooltip 共用 AppWindow 最上层的一个 TooltipLayer（不拦截鼠标，不会被卡片裁剪），
+// 目标元素里放一个 `Tooltip`，把悬停状态告诉它即可：
+//
+// ```slint
+// Rectangle {
+//     ta := TouchArea { }
+//     Tooltip { text: "导出为 CSV"; active: ta.has-hover; }   // 不要放进布局，它会铺满父元素
+// }
+// ```
+//
+// Button / NavItem 等组件自带 `tooltip` 属性，直接设置文字即可。
+
+import { Theme } from "../theme.slint";
+
+export global TooltipState {
+    in-out property <string> text;
+    in-out property <bool> shown;
+    /// 目标元素在窗口里的位置和大小
+    in-out property <length> anchor-x;
+    in-out property <length> anchor-y;
+    in-out property <length> anchor-width;
+    in-out property <length> anchor-height;
+    in-out property <bool> prefer-side;
+
+    public function hide() {
+        shown = false;
+    }
+}
+
+/// 放在目标元素里面（铺满父元素，不参与布局）。`active` 为 true 持续 300ms 后显示。
+export component Tooltip {
+    width: 100%;
+    height: 100%;
+
+    in property <string> text;
+    in property <bool> active;
+    in property <bool> prefer-side;
+
+    property <bool> want: root.active && root.text != "";
+    property <bool> mine;
+
+    // 共用一个命中区的时间轴换段时，也要重新定位提示并计算悬停时间。
+    public function reset() {
+        if (root.mine) {
+            root.mine = false;
+            TooltipState.shown = false;
+        }
+        if (delay.running) { delay.restart(); }
+    }
+
+    changed want => {
+        if (!self.want && self.mine) {
+            self.mine = false;
+            TooltipState.shown = false;
+        }
+    }
+
+    delay := Timer {
+        interval: 300ms;
+        running: root.want && !root.mine;
+        triggered => {
+            TooltipState.text = root.text;
+            TooltipState.anchor-x = root.absolute-position.x;
+            TooltipState.anchor-y = root.absolute-position.y;
+            TooltipState.anchor-width = root.width;
+            TooltipState.anchor-height = root.height;
+            TooltipState.prefer-side = root.prefer-side;
+            TooltipState.shown = true;
+            root.mine = true;
+        }
+    }
+}
+
+/// 放在 AppWindow 的最后（最上层）。只绘制，不接收鼠标。
+export component TooltipLayer {
+    // 锚点使用窗口坐标，浮层也必须覆盖整个窗口。
+    width: 100%;
+    height: 100%;
+
+    property <length> gap: 6px;
+    property <length> margin: 8px;
+    property <length> max-text-width: 280px;
+
+    tip := Rectangle {
+        property <length> right-x: TooltipState.anchor-x + TooltipState.anchor-width + root.gap;
+        property <length> left-x: TooltipState.anchor-x - root.gap - self.width;
+        property <bool> fits-right: self.right-x + self.width + root.margin <= root.width;
+        property <bool> beside: TooltipState.prefer-side && (self.fits-right || self.left-x >= root.margin);
+        property <length> below: TooltipState.anchor-y + TooltipState.anchor-height + root.gap;
+        property <length> target-x: self.beside ? (self.fits-right ? self.right-x : self.left-x)
+            : TooltipState.anchor-x + (TooltipState.anchor-width - self.width) / 2;
+        property <length> target-y: self.beside ? TooltipState.anchor-y + (TooltipState.anchor-height - self.height) / 2
+            : self.below + self.height + root.margin <= root.height ? self.below
+            : TooltipState.anchor-y - root.gap - self.height;
+        width: min(probe.preferred-width, root.max-text-width) + 2 * Theme.space-8;
+        height: body.preferred-height;
+        x: clamp(self.target-x, root.margin, root.width - self.width - root.margin);
+        y: clamp(self.target-y, root.margin, root.height - self.height - root.margin);
+
+        background: Theme.text;
+        border-radius: Theme.radius-sm;
+        drop-shadow-offset-x: Theme.shadow-pop.x;
+        drop-shadow-offset-y: Theme.shadow-pop.y;
+        drop-shadow-blur: Theme.shadow-pop.blur;
+        drop-shadow-color: Theme.shadow-pop.color;
+
+        opacity: TooltipState.shown ? 1 : 0;
+        visible: self.opacity > 0;
+        animate opacity { duration: Theme.dur-micro; easing: Theme.ease; }
+
+        // 只用来量单行宽度
+        probe := Text {
+            visible: false;
+            text: TooltipState.text;
+            font-size: Theme.caption.size;
+        }
+
+        body := VerticalLayout {
+            padding-left: Theme.space-8;
+            padding-right: Theme.space-8;
+            padding-top: Theme.space-4;
+            padding-bottom: Theme.space-4;
+            Text {
+                text: TooltipState.text;
+                color: Theme.bg;
+                font-size: Theme.caption.size;
+                font-weight: Theme.caption.weight;
+                wrap: word-wrap;
+                min-height: Theme.caption.line-height;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

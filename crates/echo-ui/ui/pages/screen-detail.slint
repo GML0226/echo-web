@@ -1,0 +1,124 @@
+// 屏幕使用页的二级视图：单个应用详情（总时长、占比、首次见到、最长连续专注、每日柱、24 小时分布）。
+
+import { Theme, Layout } from "../theme.slint";
+import { Label, Button, ButtonKind, Card } from "../components.slint";
+import { ScreenSimpleBars } from "../components/screen-charts.slint";
+import { ScreenAppIcon } from "../components/screen-calendar.slint";
+import { ScreenData } from "screen-data.slint";
+
+component DetailStat inherits Card {
+    in property <string> label;
+    in property <string> value;
+    in property <string> sub;
+
+    horizontal-stretch: 1;
+    flat: true;
+    preferred-width: 0px;
+    spacing: 2px;
+
+    Label { text: root.label; style: Theme.caption; color: Theme.text-2; }
+    Label {
+        text: root.value;
+        style: Layout.compact ? Theme.heading : Theme.title;
+        font-weight: Theme.weight-semibold;
+        overflow: elide;
+    }
+    Label {
+        text: root.sub == "" ? " " : root.sub;
+        style: Theme.caption;
+        color: Theme.text-2;
+        overflow: elide;
+    }
+}
+
+export component ScreenAppDetail {
+    in property <float> grow: 1;
+
+    property <color> app-color: Theme.data-color(ScreenData.detail.app.app-id);
+
+    VerticalLayout {
+        spacing: Theme.space-16;
+
+        HorizontalLayout {
+            spacing: Theme.space-12;
+            alignment: start;
+
+            Button {
+                kind: ButtonKind.secondary;
+                text: "返回";
+                tooltip: "回到应用列表";
+                clicked => { ScreenData.close-app(); }
+            }
+            VerticalLayout {
+                alignment: center;
+                ScreenAppIcon { app: ScreenData.detail.app; size: 32px; }
+            }
+            VerticalLayout {
+                alignment: center;
+                Label {
+                    text: ScreenData.detail.app.name;
+                    style: Theme.heading;
+                    font-weight: Theme.weight-semibold;
+                    overflow: elide;
+                }
+            }
+        }
+
+        if !ScreenData.detail.loading: HorizontalLayout {
+            spacing: Theme.space-16;
+            DetailStat {
+                label: "总时长";
+                value: ScreenData.detail.total;
+                sub: ScreenData.period-label;
+            }
+            DetailStat {
+                label: "占比";
+                value: ScreenData.detail.share;
+                sub: "占这段时间的屏幕时间";
+            }
+            DetailStat {
+                label: "首次见到";
+                value: ScreenData.detail.first-seen;
+                sub: ScreenData.detail.first-seen-sub;
+            }
+            DetailStat {
+                label: "最长连续专注";
+                value: ScreenData.detail.longest;
+                sub: ScreenData.detail.longest-sub;
+            }
+        }
+
+        if !ScreenData.detail.loading: HorizontalLayout {
+            spacing: Theme.space-16;
+
+            Card {
+                horizontal-stretch: 1;
+                title: ScreenData.detail.daily-title;
+                ScreenSimpleBars {
+                    bars: ScreenData.detail.daily;
+                    color: root.app-color;
+                    hover-color: root.app-color.darker(0.12);
+                    plot-height: 144px;
+                    grow: root.grow;
+                }
+            }
+            Card {
+                horizontal-stretch: 1;
+                title: "24 小时分布";
+                ScreenSimpleBars {
+                    bars: ScreenData.detail.hourly;
+                    color: root.app-color;
+                    hover-color: root.app-color.darker(0.12);
+                    plot-height: 144px;
+                    grow: root.grow;
+                }
+            }
+        }
+
+        if !ScreenData.detail.loading && !ScreenData.detail.has-data: Label {
+            text: "这段时间没有用过它。可以换个日期看看。";
+            style: Theme.body;
+            color: Theme.text-2;
+        }
+    }
+}

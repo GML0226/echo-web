@@ -1,0 +1,41 @@
+# Rust
+/target/
+**/target/
+**/*.rs.bk
+
+# 打包输出
+/dist/
+installer/*.isl
+
+# 生图日志
+/design/logs/
+
+# 官网
+node_modules/
+website/dist/
+website/.astro/
+
+# 本地草稿、临时文件
+/scratch/
+/tmp/
+/notes/
+*.scratch.*
+*.local.*
+*.tmp
+*.part
+*.bak
+*.orig
+.env
+.env.*
+
+# 编辑器 / AI 助手的本地配置
+.claude/
+.vscode/
+.idea/
+*.code-workspace
+
+# 系统文件
+Thumbs.db
+Desktop.ini
+.DS_Store
+*.log

@@ -1,0 +1,327 @@
+// 主页（DESIGN.md 11.1）。数据和回调放在 `HomeData`，Rust 侧在 src/pages/home.rs 的 `setup()` 里接线。
+//
+// 自上而下：问候区（波波 + 今日一句）→ 今日屏幕时间（大数字 + 环比 + 24 小时色带）→ 输入统计栏 →
+// 最常用应用 + 本周 → 入口卡片（有内容时才显示）。今天还没有数据时显示空状态。
+// 正文宽 < 880（Layout.compact）时卡片用紧凑内边距，「最常用应用」和「本周」改为上下排列。
+
+import { Theme, Layout } from "../theme.slint";
+import { Page, Router } from "../router.slint";
+import { ScrollView, EmptyState, SkeletonBlock, Card, EntryCard, Callout, Chip, Button, ButtonKind, Icons, Label, VDivider, BoboPose } from "../components.slint";
+import { TimelineSegment } from "../components/timeline.slint";
+import { HomeWeekDay, HomeAppRow, TimelineBand, WeekBars, AppRankRow } from "../components/home-charts.slint";
+import { Greeting, ScreenTimeValue, StatCard } from "../components/home-cards.slint";
+
+/// 主页的数据与回调（Rust：`ui.global::<HomeData>()`）。
+export global HomeData {
+    /// 首次加载数据前为 true
+    in-out property <bool> loading: true;
+    /// 今天有没有任何记录（没有时显示空状态）
+    in-out property <bool> has-data;
+
+    // 问候区
+    in-out property <string> greeting;
+    in-out property <string> together;
+    in-out property <BoboPose> bobo-pose: BoboPose.wave;
+    in-out property <string> bobo-line;
+    /// daemon 是否在运行（管道连得上）；没运行时显示「后台记录未运行」和启动按钮
+    in-out property <bool> daemon-running: true;
+    in-out property <bool> daemon-starting;
+
+    // 今日屏幕时间
+    in-out property <int> screen-hours;
+    in-out property <int> screen-minutes;
+    /// 中性环比，例如「比昨天这时多 20 分钟」；为空时不显示
+    in-out property <string> screen-compare;
+    in-out property <[TimelineSegment]> timeline;
+    in-out property <[string]> timeline-ticks: ["4:00", "10:00", "16:00", "22:00", "4:00"];
+
+    // 统计卡
+    in-out property <float> keys;
+    in-out property <float> clicks;
+    in-out property <float> mileage;
+    in-out property <int> mileage-decimals;
+    in-out property <string> mileage-unit: "m";
+    in-out property <string> key-hint;
+    in-out property <string> click-hint;
+    in-out property <string> mileage-hint;
+
+    // 最常用应用 / 本周
+    in-out property <[HomeAppRow]> top-apps;
+    in-out property <[HomeWeekDay]> week;
+    /// 例如「日均 3 小时 5 分」
+    in-out property <string> week-caption;
+
+    // 底部入口（功能上线前保持 false）
+    in-out property <bool> show-report;
+    in-out property <string> report-title;
+    in-out property <string> report-text;
+    in-out property <bool> show-achievement;
+    in-out property <string> achievement-title;
+    in-out property <string> achievement-text;
+
+    callback start-daemon();
+    callback open-report();
+    callback open-achievement();
+}
+
+component TopAppsCard inherits Card {
+    in property <float> grow;
+
+    title: "最常用应用";
+    action-text: "查看全部";
+    action-clicked => { Router.go(Page.screen); }
+    flat: true;
+    spacing: Theme.space-12;
+    horizontal-stretch: 3;
+    preferred-width: 0px;
+
+    for app in HomeData.top-apps: AppRankRow {
+        app: app;
+        grow: root.grow;
+    }
+    Rectangle { vertical-stretch: 1; }
+}
+
+component WeekCard inherits Card {
+    in property <float> grow;
+
+    title: "本周";
+    flat: true;
+    spacing: Theme.space-12;
+    horizontal-stretch: 2;
+    preferred-width: 0px;
+
+    if HomeData.week-caption != "": Label {
+        text: HomeData.week-caption;
+        style: Theme.caption;
+        color: Theme.text-2;
+    }
+    WeekBars {
+        days: HomeData.week;
+        grow: root.grow;
+    }
+}
+
+/// 首次加载时的骨架：今日屏幕时间 → 输入统计栏 → 最常用应用 / 本周，与真实版式同高同位置。
+component HomeSkeleton inherits VerticalLayout {
+    spacing: Theme.space-32;
+    accessible-role: none;
+
+    VerticalLayout {
+        spacing: Theme.space-12;
+        SkeletonBlock { width: 112px; height: 18px; }
+        SkeletonBlock { width: 240px; height: 48px; border-radius: Theme.radius-md; }
+        SkeletonBlock { height: 8px; border-radius: Theme.radius-full; }
+        HorizontalLayout {
+            spacing: Theme.space-8;
+            for i in 5: SkeletonBlock { height: 10px; width: 32px; }
+        }
+    }
+
+    Rectangle {
+        background: Theme.surface-2;
+        border-radius: Theme.radius-lg;
+        HorizontalLayout {
+            padding: Layout.compact ? Theme.space-16 : Theme.space-20;
+            spacing: Layout.compact ? Theme.space-16 : Theme.space-24;
+            for i in 3: VerticalLayout {
+                spacing: Theme.space-8;
+                horizontal-stretch: 1;
+                SkeletonBlock { on-muted: true; width: 64px; height: 14px; }
+                SkeletonBlock { on-muted: true; width: 120px; height: 32px; border-radius: Theme.radius-md; }
+                SkeletonBlock { on-muted: true; height: 12px; }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.space-32;
+        VerticalLayout {
+            horizontal-stretch: 3;
+            spacing: Theme.space-16;
+            SkeletonBlock { width: 96px; height: 18px; }
+            for i in 4: HorizontalLayout {
+                spacing: Theme.space-12;
+                SkeletonBlock { width: 32px; height: 32px; border-radius: Theme.radius-md; }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    SkeletonBlock { height: 12px; width: 50%; }
+                    SkeletonBlock { height: 6px; border-radius: Theme.radius-full; }
+                }
+            }
+        }
+        if !Layout.compact: VerticalLayout {
+            horizontal-stretch: 2;
+            spacing: Theme.space-16;
+            SkeletonBlock { width: 64px; height: 18px; }
+            HorizontalLayout {
+                spacing: Theme.space-12;
+                alignment: space-between;
+                height: 176px;
+                for h[i] in [0.55, 0.8, 0.45, 0.95, 0.7, 0.35, 0.5]: VerticalLayout {
+                    alignment: end;
+                    SkeletonBlock {
+                        width: 20px;
+                        height: 160px * h;
+                        border-radius: Theme.radius-xs;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component HomePage {
+    /// 当前是否显示（不可见时暂停动画）
+    in property <bool> active;
+
+    /// 入场进度：第一次显示有数据的主页时 0 → 1（400ms），之后保持 1（同页只播放一次）
+    property <float> grow: 0;
+    property <bool> ready: root.active && !HomeData.loading && HomeData.has-data;
+    animate grow { duration: Theme.move-number; easing: Theme.ease; }
+
+    init => {
+        if (root.ready) { root.grow = 1; }
+    }
+    changed ready => {
+        if (root.ready && root.grow < 1) { root.grow = 1; }
+    }
+
+    ScrollView {
+        Greeting {
+            title: HomeData.greeting;
+            subtitle: HomeData.together;
+            line: HomeData.bobo-line;
+            pose: HomeData.bobo-pose;
+            // 每个视图最多一只波波：空状态时由空状态插画出场
+            show-bobo: HomeData.loading || HomeData.has-data;
+            animate: root.active;
+            daemon-running: HomeData.daemon-running;
+            daemon-starting: HomeData.daemon-starting;
+            start-daemon => { HomeData.start-daemon(); }
+        }
+
+        if !HomeData.daemon-running: Callout {
+            icon: Icons.pause;
+            text: "后台记录没有在运行";
+            detail: "启动后，Echo 会继续安静地记下你和电脑的每一天";
+            Button {
+                kind: ButtonKind.primary;
+                text: HomeData.daemon-starting ? "正在启动…" : "启动记录";
+                enabled: !HomeData.daemon-starting;
+                clicked => { HomeData.start-daemon(); }
+            }
+        }
+
+        if HomeData.loading: HomeSkeleton { }
+
+        if !HomeData.loading && !HomeData.has-data: EmptyState {
+            title: "今天的故事刚刚开始";
+            message: HomeData.daemon-running
+                ? "Echo 正在安静地记录，用一会儿电脑再回来看看吧"
+                : "后台记录还没有运行，启动后我就开始帮你记下今天啦";
+            animate: root.active;
+        }
+
+        // 主角：今日屏幕时间。无框分区（Notion 式），和下面的卡片拉开层次
+        if !HomeData.loading && HomeData.has-data: Card {
+            title: "今日屏幕时间";
+            action-text: "查看详情";
+            action-clicked => { Router.go(Page.screen); }
+            flat: true;
+            spacing: Theme.space-12;
+
+            HorizontalLayout {
+                spacing: Theme.space-16;
+                alignment: start;
+
+                ScreenTimeValue {
+                    hours: HomeData.screen-hours;
+                    minutes: HomeData.screen-minutes;
+                    grow: root.grow;
+                }
+                if HomeData.screen-compare != "": VerticalLayout {
+                    alignment: end;
+                    padding-bottom: Theme.space-8;
+                    Chip { text: HomeData.screen-compare; }
+                }
+            }
+
+            TimelineBand {
+                segments: HomeData.timeline;
+                ticks: HomeData.timeline-ticks;
+                grow: root.grow;
+            }
+        }
+
+        if !HomeData.loading && HomeData.has-data: Rectangle {
+            background: Theme.surface-2;
+            border-radius: Theme.radius-lg;
+            HorizontalLayout {
+                padding: Layout.compact ? Theme.space-16 : Theme.space-20;
+                spacing: Layout.compact ? Theme.space-16 : Theme.space-24;
+
+                StatCard {
+                    icon: Icons.keyboard;
+                    tint: Theme.data[2];
+                    label: "按键";
+                    value: HomeData.keys;
+                    unit: "次";
+                    hint: HomeData.key-hint;
+                    grow: root.grow;
+                }
+                VDivider { }
+                StatCard {
+                    icon: Icons.mouse-pointer-click;
+                    tint: Theme.data[1];
+                    label: "点击";
+                    value: HomeData.clicks;
+                    unit: "次";
+                    hint: HomeData.click-hint;
+                    grow: root.grow;
+                }
+                VDivider { }
+                StatCard {
+                    icon: Icons.route;
+                    tint: Theme.data[0];
+                    label: "鼠标里程";
+                    value: HomeData.mileage;
+                    decimals: HomeData.mileage-decimals;
+                    unit: HomeData.mileage-unit;
+                    hint: HomeData.mileage-hint;
+                    grow: root.grow;
+                }
+            }
+        }
+
+        if !HomeData.loading && HomeData.has-data && !Layout.compact: HorizontalLayout {
+            spacing: Theme.space-32;
+            TopAppsCard { grow: root.grow; }
+            WeekCard { grow: root.grow; }
+        }
+        if !HomeData.loading && HomeData.has-data && Layout.compact: TopAppsCard {
+            grow: root.grow;
+        }
+        if !HomeData.loading && HomeData.has-data && Layout.compact: WeekCard {
+            grow: root.grow;
+        }
+
+        if !HomeData.loading && (HomeData.show-report || HomeData.show-achievement): HorizontalLayout {
+            spacing: Theme.space-16;
+
+            if HomeData.show-report: EntryCard {
+                icon: Icons.file-text;
+                title: HomeData.report-title;
+                text: HomeData.report-text;
+                clicked => { HomeData.open-report(); }
+            }
+            if HomeData.show-achievement: EntryCard {
+                icon: Icons.trophy;
+                title: HomeData.achievement-title;
+                text: HomeData.achievement-text;
+                clicked => { HomeData.open-achievement(); }
+            }
+        }
+    }
+}

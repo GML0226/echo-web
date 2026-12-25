@@ -1,0 +1,371 @@
+---
+import Icon from "./Icon.astro";
+import Bobo from "./Bobo.astro";
+import Shot from "./Shot.astro";
+import { dicts, type Lang } from "../i18n";
+import { DOWNLOAD, REPO, RELEASES, VERSION } from "../lib/site";
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const t = dicts[lang];
+const h = t.hero;
+---
+
+<section class="hero" aria-labelledby="hero-title">
+  <div class="wrap">
+    <div class="copy">
+      <a class="chip hero-chip reveal" href={RELEASES} rel="noopener">
+        <span class="chip-ver num">v{VERSION}</span>
+        <span>{h.chip}</span>
+        <Icon name="arrow-right" size={14} />
+      </a>
+
+      <h1 id="hero-title" class="title reveal" style="--delay: 60ms">
+        <span class="line">{h.titleA}</span>
+        <span class="line">
+          {h.titleB}<span class="mark"
+            >{h.titleMark}<svg class="wave" viewBox="0 0 120 14" preserveAspectRatio="none" aria-hidden="true"
+              ><path
+                d="M2 9 C 8 3, 14 3, 20 9 S 32 15, 38 9 S 50 3, 56 9 S 68 15, 74 9 S 86 3, 92 9 S 104 15, 110 9 S 116 5, 118 6"
+                pathLength="1"></path></svg
+            ></span
+          >{h.titleEnd}
+        </span>
+      </h1>
+
+      <p class="sub reveal" style="--delay: 120ms">{h.sub}</p>
+
+      <div class="actions reveal" style="--delay: 180ms">
+        <a class="btn btn-primary btn-lg" href={DOWNLOAD} rel="noopener">
+          <Icon name="download" />
+          {h.download}
+        </a>
+        <a class="btn btn-lg" href={REPO} rel="noopener">
+          <Icon name="github" />
+          {h.github}
+        </a>
+      </div>
+
+      <ul class="meta reveal" style="--delay: 240ms">
+        {
+          h.meta.map((m) => (
+            <li>
+              <Icon name="check" size={16} />
+              {m}
+            </li>
+          ))
+        }
+      </ul>
+    </div>
+
+    <div class="stage">
+      <!-- 回声：以波波为圆心的几道 1px 细线（不发光、不渐变） -->
+      <svg class="ripples" viewBox="0 0 800 400" aria-hidden="true">
+        <circle cx="400" cy="400" r="150"></circle>
+        <circle cx="400" cy="400" r="240"></circle>
+        <circle cx="400" cy="400" r="340"></circle>
+      </svg>
+
+      <p
+        class="bubble"
+        data-greet
+        data-template={h.greetLine}
+        data-greets={JSON.stringify(h.greet)}
+        data-format={JSON.stringify(h.dateFormat)}
+        aria-live="off"
+      >
+        &nbsp;
+      </p>
+
+      <Bobo pose="peek-top" size={190} class="peek" eager />
+
+      <figure class="window reveal" style="--delay: 200ms">
+        <Shot page="home" alt={h.shotAlt} sizes="(min-width: 1168px) 1088px, 94vw" />
+      </figure>
+    </div>
+  </div>
+</section>
+
+<script>
+  // 问候随访客本地时段变化（与程序主页一致：早上好 / 中午好 / 下午好 / 晚上好 / 夜深啦）
+  const el = document.querySelector<HTMLElement>("[data-greet]");
+  if (el) {
+    const greets = JSON.parse(el.dataset.greets ?? "{}") as Record<string, string>;
+    const fmt = JSON.parse(el.dataset.format ?? "{}") as Intl.DateTimeFormatOptions;
+    const now = new Date();
+    const hr = now.getHours();
+    const key =
+      hr >= 5 && hr < 11 ? "morning" : hr < 13 && hr >= 11 ? "noon" : hr >= 13 && hr < 18 ? "afternoon" : hr >= 18 && hr < 23 ? "evening" : "night";
+    const date = new Intl.DateTimeFormat(document.documentElement.lang, fmt).format(now);
+    el.textContent = (el.dataset.template ?? "").replace("{greet}", greets[key] ?? "").replace("{date}", date);
+    requestAnimationFrame(() => el.classList.add("is-ready"));
+  }
+</script>
+
+<style>
+  .hero {
+    position: relative;
+    padding-top: 72px;
+  }
+  /* 截图下半截压进下一段的暖灰底，形成接缝 */
+  .hero::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0 0;
+    height: 34%;
+    background: var(--bg-sidebar);
+    border-top: 1px solid var(--border);
+    z-index: -1;
+  }
+  .hero {
+    isolation: isolate;
+    /* 回声细线可能超出视口，只裁横向，波波探头不受影响 */
+    overflow-x: clip;
+  }
+
+  .copy {
+    max-width: 1100px;
+  }
+  .hero-chip {
+    height: 32px;
+    padding: 0 12px 0 4px;
+    gap: 10px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-card);
+    font-size: 13px;
+    color: var(--text-2);
+    transition: border-color var(--dur-micro) var(--ease);
+  }
+  .hero-chip:hover {
+    border-color: var(--border-strong);
+    color: var(--text);
+  }
+  .chip-ver {
+    display: inline-grid;
+    place-items: center;
+    height: 24px;
+    padding: 0 9px;
+    border-radius: var(--r-full);
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+    font-weight: 700;
+  }
+
+  .title {
+    margin-top: 28px;
+    font-size: clamp(40px, 6.4vw, 80px);
+    line-height: 1.08;
+    letter-spacing: -0.03em;
+  }
+  :global(html[data-lang="en"]) .title {
+    font-size: clamp(40px, 6.6vw, 80px);
+    letter-spacing: -0.045em;
+    line-height: 1.02;
+  }
+  .line {
+    display: block;
+  }
+  .mark {
+    position: relative;
+    display: inline-block;
+    color: var(--accent-strong);
+    white-space: nowrap;
+  }
+  .wave {
+    position: absolute;
+    left: -2%;
+    width: 104%;
+    bottom: -0.12em;
+    height: 0.2em;
+    overflow: visible;
+  }
+  .wave path {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 3.2;
+    stroke-linecap: round;
+    vector-effect: non-scaling-stroke;
+    stroke-dasharray: 1;
+    stroke-dashoffset: 0;
+  }
+  :global(.js) .wave path {
+    stroke-dashoffset: 1;
+    animation: draw 900ms 700ms var(--ease) forwards;
+  }
+  @keyframes draw {
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+
+  .sub {
+    margin-top: 28px;
+    max-width: 640px;
+    font-size: clamp(17px, 1.6vw, 19px);
+    line-height: 1.75;
+    color: var(--text-2);
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 36px;
+  }
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 22px;
+    margin-top: 24px;
+    font-size: 14px;
+    color: var(--text-2);
+  }
+  .meta li {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .meta :global(.icon) {
+    color: var(--success);
+  }
+
+  .stage {
+    position: relative;
+    margin-top: 150px;
+  }
+  .ripples {
+    position: absolute;
+    right: calc(14% + 95px - 400px);
+    bottom: calc(100% - 52px);
+    width: 800px;
+    height: 400px;
+    pointer-events: none;
+    z-index: -1;
+  }
+  .ripples circle {
+    fill: none;
+    stroke: var(--border);
+    stroke-width: 1;
+  }
+  .ripples circle:nth-child(3) {
+    stroke-dasharray: 2 6;
+  }
+
+  .stage :global(.peek) {
+    position: absolute;
+    right: 14%;
+    width: 190px;
+    /* 插画的截断线在画布 78% 处：让小手正好扒在窗口上沿 */
+    bottom: calc(100% - 190px * 0.22 - 3px);
+    z-index: 2;
+  }
+
+  .bubble {
+    position: absolute;
+    right: calc(14% + 200px);
+    bottom: calc(100% + 34px);
+    max-width: 380px;
+    padding: 12px 18px;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 16px;
+    box-shadow: var(--shadow-card);
+    font-size: 15px;
+    line-height: 1.6;
+    color: var(--text);
+    opacity: 0;
+    transform: translateY(6px);
+    transition:
+      opacity 500ms 900ms var(--ease),
+      transform 500ms 900ms var(--ease);
+  }
+  .bubble:global(.is-ready) {
+    opacity: 1;
+    transform: none;
+  }
+  /* 气泡尾巴：一个转了 45° 的小方块，只露两条边 */
+  .bubble::after {
+    content: "";
+    position: absolute;
+    right: -7px;
+    bottom: 18px;
+    width: 12px;
+    height: 12px;
+    background: var(--surface);
+    border-right: 1px solid var(--border-strong);
+    border-top: 1px solid var(--border-strong);
+    transform: rotate(45deg);
+  }
+
+  .window {
+    position: relative;
+    z-index: 1;
+    margin: 0;
+    border-radius: var(--r-lg);
+    overflow: hidden;
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-window);
+    background: var(--surface);
+  }
+  .window :global(img) {
+    width: 100%;
+  }
+
+  @media (max-width: 900px) {
+    .stage {
+      margin-top: 170px;
+    }
+    .stage :global(.peek) {
+      right: 8%;
+      width: 150px;
+      bottom: calc(100% - 150px * 0.22 - 3px);
+    }
+    .bubble {
+      right: auto;
+      left: 0;
+      max-width: calc(100% - 8% - 170px);
+      bottom: calc(100% + 40px);
+      font-size: 14px;
+    }
+    .ripples {
+      display: none;
+    }
+  }
+  @media (max-width: 560px) {
+    .hero {
+      padding-top: 40px;
+    }
+    .actions .btn {
+      flex: 1 1 100%;
+    }
+    .stage {
+      margin-top: 200px;
+    }
+    .stage :global(.peek) {
+      width: 120px;
+      right: 6%;
+      bottom: calc(100% - 120px * 0.22 - 2px);
+    }
+    .bubble {
+      max-width: calc(100% - 6% - 128px);
+      bottom: calc(100% + 18px);
+      padding: 10px 14px;
+      font-size: 13px;
+    }
+    .window {
+      border-radius: var(--r-md);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :global(.js) .wave path {
+      animation: none;
+      stroke-dashoffset: 0;
+    }
+    .bubble {
+      transform: none;
+      transition-delay: 0ms;
+    }
+  }
+</style>

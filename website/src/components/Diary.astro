@@ -1,0 +1,251 @@
+---
+import Icon from "./Icon.astro";
+import Bobo from "./Bobo.astro";
+import TimeBand from "./TimeBand.astro";
+import { dicts, type Lang } from "../i18n";
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const t = dicts[lang];
+const d = t.diary;
+const icons = ["keyboard", "route", "mouse"];
+---
+
+<section class="section diary band" id="diary" aria-labelledby="diary-title">
+  <div class="wrap grid">
+    <div class="intro">
+      <p class="eyebrow reveal"><span class="eyebrow-icon"><Icon name="audio-lines" /></span>{d.eyebrow}</p>
+      <h2 id="diary-title" class="h2 reveal">{d.title}</h2>
+      <p class="lead reveal">{d.body}</p>
+      <Bobo pose="listen" size={220} class="listen" />
+    </div>
+
+    <article class="entry card reveal" data-grow>
+      <header class="entry-head">
+        <span class="date">{d.date}</span>
+        <span class="chip">{d.day}</span>
+      </header>
+
+      <div class="screen">
+        <p class="label">{d.screen}</p>
+        <p class="big">
+          <span class="num" data-count={d.screenValue.h} data-duration="700">{d.screenValue.h}</span><small>{d.screenValue.hu}</small>
+          <span class="num" data-count={d.screenValue.m} data-duration="900">{d.screenValue.m}</span><small>{d.screenValue.mu}</small>
+          <span class="chip neutral">{d.screenChip}</span>
+        </p>
+        <TimeBand lang={lang} />
+      </div>
+
+      <ul class="stats">
+        {
+          d.stats.map((s, i) => (
+            <li>
+              <p class="stat-label">
+                <span class="stat-icon">
+                  <Icon name={icons[i]!} size={16} />
+                </span>
+                {s.label}
+              </p>
+              <p class="stat-value">
+                <span class="num" data-count={s.value} data-decimals={Number.isInteger(s.value) ? 0 : 1}>
+                  {s.value.toLocaleString(t.htmlLang, { minimumFractionDigits: Number.isInteger(s.value) ? 0 : 1 })}
+                </span>
+                {s.unit && <small>{s.unit}</small>}
+              </p>
+              <p class="stat-line">{s.line}</p>
+            </li>
+          ))
+        }
+      </ul>
+    </article>
+
+    <blockquote class="quote reveal">
+      <p>「{d.bobo}」</p>
+      <cite>— {lang === "zh" ? "波波" : "Bobo"}</cite>
+    </blockquote>
+  </div>
+</section>
+
+<style>
+  .diary {
+    border-top: 0;
+    padding-top: 96px;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    grid-template-areas:
+      "intro entry"
+      "intro quote";
+    gap: 32px 64px;
+    align-items: start;
+  }
+  .intro {
+    grid-area: intro;
+    position: sticky;
+    top: 120px;
+  }
+  .intro :global(.listen) {
+    width: 220px;
+    margin-top: 40px;
+    margin-left: -18px;
+  }
+  .entry {
+    grid-area: entry;
+    padding: 28px 32px 0;
+    overflow: hidden;
+  }
+  .entry-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 20px;
+    border-bottom: 1px solid var(--border);
+  }
+  .date {
+    font-size: 15px;
+    font-weight: 700;
+  }
+  .screen {
+    padding: 24px 0 28px;
+  }
+  .label {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .big {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0 6px;
+    margin: 6px 0 22px;
+    font-size: 52px;
+    line-height: 1.1;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .big small {
+    font-size: 17px;
+    font-weight: 600;
+    color: var(--text-2);
+    margin-right: 10px;
+    letter-spacing: 0;
+  }
+  .big .chip {
+    align-self: center;
+    margin-left: 4px;
+  }
+
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    margin: 0 -32px;
+    padding: 22px 0 24px;
+    background: var(--surface-2);
+    border-top: 1px solid var(--border);
+  }
+  .stats li {
+    padding: 0 24px;
+  }
+  .stats li + li {
+    border-left: 1px solid var(--border-strong);
+  }
+  .stat-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .stat-icon {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+  }
+  .stat-value {
+    margin-top: 10px;
+    font-size: 30px;
+    line-height: 1.2;
+    font-weight: 700;
+  }
+  .stat-value small {
+    font-size: 14px;
+    color: var(--text-2);
+    font-weight: 600;
+    margin-left: 4px;
+  }
+  .stat-line {
+    margin-top: 6px;
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--text-2);
+  }
+
+  .quote {
+    grid-area: quote;
+    margin: 8px 0 0;
+    padding: 4px 0 4px 20px;
+    border-left: 3px solid var(--bobo);
+  }
+  .quote p {
+    font-size: 20px;
+    line-height: 1.6;
+    font-weight: 600;
+  }
+  .quote cite {
+    display: block;
+    margin-top: 6px;
+    font-style: normal;
+    font-size: 14px;
+    color: var(--text-3);
+  }
+
+  @media (max-width: 980px) {
+    .grid {
+      grid-template-columns: 1fr;
+      grid-template-areas: "intro" "entry" "quote";
+    }
+    .intro {
+      position: static;
+    }
+    .intro :global(.listen) {
+      position: absolute;
+      right: 0;
+      top: -36px;
+      width: 150px;
+      margin: 0;
+    }
+  }
+  @media (max-width: 640px) {
+    .entry {
+      padding: 22px 20px 0;
+    }
+    .big {
+      font-size: 42px;
+    }
+    .stats {
+      grid-template-columns: 1fr;
+      margin: 0 -20px;
+      padding: 8px 0;
+    }
+    .stats li {
+      padding: 14px 20px;
+    }
+    .stats li + li {
+      border-left: 0;
+      border-top: 1px solid var(--border);
+    }
+    .intro :global(.listen) {
+      width: 112px;
+      top: -48px;
+    }
+  }
+</style>

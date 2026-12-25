@@ -1,0 +1,341 @@
+// 网站统计页（Echo Web Time）：汇总、网站排行、时间分布、页面明细。
+// 数据和回调在 `WebData`（web-data.slint），Rust 侧在 src/pages/web.rs 的 `setup()` 里接线。
+
+import { Theme, Layout } from "../theme.slint";
+import {
+    ScrollView, PageHeader, EmptyState, Card, Label, Icons, SegmentedControl,
+    TabularNumber, ProgressBar, VDivider, Tooltip, Callout, ChipTone
+} from "../components.slint";
+import { WebData, WebSiteRow, WebPageRow, WebBar, WebStat } from "web-data.slint";
+
+export { WebData, WebSiteRow, WebPageRow, WebBar, WebStat }
+
+component StatBlock {
+    in property <WebStat> stat;
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        Label { text: root.stat.label; style: Theme.caption; color: Theme.text-2; }
+        Label {
+            text: root.stat.value;
+            style: Layout.compact ? Theme.heading : Theme.title;
+            font-weight: Theme.weight-semibold;
+            overflow: elide;
+        }
+        Label { text: root.stat.sub; style: Theme.caption; color: Theme.text-2; overflow: elide; }
+    }
+}
+
+/// 汇总：网站总时长 + 最常停留 + 最活跃时段。
+component SummaryBlock inherits Card {
+    flat: true;
+
+    HorizontalLayout {
+        spacing: Layout.compact ? Theme.space-12 : Theme.space-24;
+
+        VerticalLayout {
+            horizontal-stretch: 0;
+            spacing: Theme.space-4;
+            Label { text: WebData.total-caption; style: Theme.body; color: Theme.text-2; }
+            if WebData.subminute: Label {
+                text: "不到 1 分钟";
+                style: Theme.number;
+                font-weight: Theme.weight-semibold;
+            }
+            if !WebData.subminute: HorizontalLayout {
+                spacing: Theme.space-4;
+                alignment: start;
+                if WebData.total-hours > 0: TabularNumber {
+                    value: WebData.total-hours;
+                    animated: true;
+                }
+                if WebData.total-hours > 0: VerticalLayout {
+                    alignment: end;
+                    padding-bottom: Theme.space-8;
+                    Label { text: "小时"; style: Theme.heading; color: Theme.text-2; }
+                }
+                if WebData.total-hours > 0: Rectangle { width: Theme.space-4; }
+                TabularNumber {
+                    value: WebData.total-minutes;
+                    animated: true;
+                }
+                VerticalLayout {
+                    alignment: end;
+                    padding-bottom: Theme.space-8;
+                    Label { text: "分钟"; style: Theme.heading; color: Theme.text-2; }
+                }
+            }
+            Label { text: WebData.total-detail; style: Theme.caption; color: Theme.text-2; }
+        }
+
+        Rectangle { horizontal-stretch: 1; }
+        VDivider { }
+        StatBlock {
+            stat: WebData.stat-a;
+            width: Layout.compact ? 130px : 190px;
+        }
+        VDivider { }
+        StatBlock {
+            stat: WebData.stat-b;
+            width: Layout.compact ? 120px : 170px;
+        }
+    }
+}
+
+component WebSiteLine {
+    in property <WebSiteRow> row;
+    in property <float> grow;
+
+    height: 44px;
+    HorizontalLayout {
+        spacing: Theme.space-12;
+        cross-axis-alignment: center;
+        Label {
+            width: Layout.compact ? 132px : 208px;
+            text: root.row.domain;
+            style: Theme.body-strong;
+            overflow: elide;
+        }
+        ProgressBar {
+            value: root.row.share;
+            grow: root.grow;
+            thickness: 8px;
+        }
+        Label {
+            width: 92px;
+            text: root.row.duration;
+            style: Theme.body;
+            horizontal-alignment: right;
+        }
+        Label {
+            width: 46px;
+            text: root.row.pages + " 页";
+            style: Theme.caption;
+            color: Theme.text-2;
+            horizontal-alignment: right;
+        }
+    }
+}
+
+component WebSitesCard inherits Card {
+    in property <float> grow;
+
+    title: "网站排行";
+    flat: true;
+    spacing: Theme.space-4;
+    horizontal-stretch: 3;
+    preferred-width: 0px;
+
+    if WebData.sites.length == 0: Label {
+        text: "这段时间还没有网站记录";
+        style: Theme.caption;
+        color: Theme.text-2;
+        min-height: 96px;
+        horizontal-alignment: center;
+    }
+    for site in WebData.sites: WebSiteLine {
+        row: site;
+        grow: root.grow;
+    }
+    if WebData.sites-note != "": Label {
+        text: WebData.sites-note;
+        style: Theme.caption;
+        color: Theme.text-3;
+    }
+}
+
+component WebBars {
+    in property <[WebBar]> bars;
+    in property <float> grow;
+
+    property <length> slot: root.width / max(1, root.bars.length);
+    horizontal-stretch: 1;
+    height: 172px;
+
+    Rectangle {
+        y: root.height - 22px;
+        height: 1px;
+        background: Theme.border;
+    }
+
+    for b[i] in root.bars: Rectangle {
+        x: i * root.slot;
+        width: root.slot;
+        height: root.height;
+
+        ta := TouchArea { }
+
+        Rectangle {
+            property <float> fraction: clamp(b.value, 0, 1);
+            width: max(2px, root.slot * 0.58);
+            x: (parent.width - self.width) / 2;
+            height: self.fraction <= 0 ? 0px
+                : max(Theme.radius-xs, (parent.height - 22px - Theme.space-4) * self.fraction * root.grow);
+            y: (parent.height - 22px) - self.height;
+            border-top-left-radius: min(Theme.radius-xs, self.width / 2);
+            border-top-right-radius: min(Theme.radius-xs, self.width / 2);
+            background: ta.has-hover ? Theme.accent-strong : Theme.accent;
+            animate background { duration: Theme.dur-micro; easing: Theme.ease; }
+        }
+
+        if b.show-label: Label {
+            y: parent.height - Theme.caption.line-height;
+            width: parent.width;
+            text: b.label;
+            style: Theme.caption;
+            color: Theme.text-3;
+            horizontal-alignment: center;
+        }
+
+        Tooltip {
+            text: b.tip;
+            active: ta.has-hover;
+        }
+    }
+}
+
+component WebTrendCard inherits Card {
+    in property <float> grow;
+
+    title: WebData.period == 0 ? "时段分布" : "每天";
+    flat: true;
+    spacing: Theme.space-8;
+    horizontal-stretch: 2;
+    preferred-width: 0px;
+
+    Label {
+        text: WebData.series-caption;
+        style: Theme.caption;
+        color: Theme.text-2;
+    }
+    WebBars {
+        bars: WebData.series;
+        grow: root.grow;
+    }
+}
+
+component WebPageLine {
+    in property <WebPageRow> row;
+
+    height: 46px;
+    HorizontalLayout {
+        spacing: Theme.space-12;
+        cross-axis-alignment: center;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 0;
+            alignment: center;
+            Label {
+                text: root.row.title == "" ? root.row.url-line : root.row.title;
+                style: Theme.body-strong;
+                overflow: elide;
+            }
+            Label {
+                text: root.row.url-line;
+                style: Theme.caption;
+                color: Theme.text-3;
+                overflow: elide;
+            }
+        }
+        Label {
+            width: 92px;
+            text: root.row.duration;
+            style: Theme.body;
+            horizontal-alignment: right;
+        }
+        Label {
+            width: 104px;
+            text: root.row.last-seen;
+            style: Theme.caption;
+            color: Theme.text-2;
+            horizontal-alignment: right;
+        }
+    }
+}
+
+component WebPagesCard inherits Card {
+    title: "页面";
+    flat: true;
+    spacing: Theme.space-4;
+
+    if WebData.pages.length == 0: Label {
+        text: "这段时间还没有页面明细";
+        style: Theme.caption;
+        color: Theme.text-2;
+        min-height: 72px;
+        horizontal-alignment: center;
+    }
+    for page in WebData.pages: WebPageLine {
+        row: page;
+    }
+}
+
+export component WebPage {
+    /// 当前是否显示（不可见时暂停动画）
+    in property <bool> active;
+
+    property <float> grow: 0;
+    property <bool> ready: root.active && !WebData.loading && WebData.has-data;
+    animate grow { duration: Theme.move-number; easing: Theme.ease; }
+
+    init => {
+        if (root.ready) { root.grow = 1; }
+    }
+    changed ready => {
+        if (root.ready && root.grow < 1) { root.grow = 1; }
+    }
+
+    ScrollView {
+        PageHeader {
+            title: "网站";
+            subtitle: WebData.range-label;
+
+            SegmentedControl {
+                items: ["今天", "本周", "本月"];
+                segment-width: 56px;
+                current-index <=> WebData.period;
+                changed(i) => { WebData.select-period(i); }
+            }
+        }
+
+        if !WebData.loading && !WebData.enabled: Callout {
+            icon: Icons.info;
+            tone: ChipTone.accent;
+            text: WebData.has-data ? "网站统计当前已关闭" : "网站统计还没有启用";
+            detail: WebData.has-data
+                ? "下面保留的是之前记下的记录；在 设置 → 记录 中重新开启后会继续累计。"
+                : "到 设置 → 记录 打开「网站统计」，再在浏览器加载 Echo Web Time 扩展。扩展只把当前标签页的停留时间发到本机 127.0.0.1:19808。";
+        }
+
+        if root.ready: SummaryBlock { }
+
+        if root.ready && Layout.compact: VerticalLayout {
+            spacing: Theme.space-24;
+            WebSitesCard { grow: root.grow; }
+            WebTrendCard { grow: root.grow; }
+        }
+        if root.ready && !Layout.compact: HorizontalLayout {
+            spacing: Theme.space-32;
+            WebSitesCard { grow: root.grow; }
+            WebTrendCard { grow: root.grow; }
+        }
+
+        if root.ready: WebPagesCard { }
+
+        if !WebData.loading && !WebData.has-data: EmptyState {
+            title: WebData.enabled ? "还没有网页记录" : "网站统计还没开启";
+            message: WebData.enabled
+                ? "在浏览器里加载 Echo Web Time 扩展，正常浏览一会儿，这里就会出现网站排行和页面明细"
+                : "先在 设置 → 记录 里启用网站统计，再加载 Echo Web Time 扩展";
+            animate: root.active;
+        }
+
+        if WebData.has-data: Label {
+            text: WebData.privacy-note;
+            style: Theme.caption;
+            color: Theme.text-3;
+            wrap: word-wrap;
+        }
+    }
+}

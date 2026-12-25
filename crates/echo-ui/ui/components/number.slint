@@ -1,0 +1,170 @@
+// 等宽数字与页面标题。
+
+import { Theme, TextStyle } from "../theme.slint";
+import { Label } from "basics.slint";
+import { Icons } from "icons.slint";
+import { IconButton } from "button.slint";
+
+/// 大数字：每位数字占固定宽度（不依赖字体的 tabular figures），从旧值滚动到新值 400ms，数字不会左右跳动。
+/// 支持千分位和 0–2 位小数；单位等文字请在旁边另放 Label。
+///
+/// ```slint
+/// HorizontalLayout {
+///     spacing: 4px;
+///     TabularNumber { value: HomeData.keys-today; }
+///     Label { text: "次"; style: Theme.body; color: Theme.text-2; }
+/// }
+/// TabularNumber { value: 1.3; decimals: 1; style: Theme.title; }
+/// ```
+export component TabularNumber {
+    in property <float> value;
+    in property <int> decimals: 0;
+    in property <bool> group-thousands: true;
+    in property <TextStyle> style: Theme.display;
+    in property <brush> color: Theme.text;
+    /// 数值变化时滚动；页面不可见时可以关掉，回来再打开以重播
+    in property <bool> animated: true;
+
+    property <float> shown: root.value;
+    animate shown { duration: root.animated ? Theme.move-number : 0ms; easing: Theme.ease; }
+
+    property <int> dec: max(0, min(2, root.decimals));
+    property <float> scale: root.dec == 0 ? 1 : root.dec == 1 ? 10 : 100;
+    property <bool> negative: root.shown < 0 && round(abs(root.shown) * root.scale) > 0;
+    // 按 scale 放大后的整数（最多 15 位有效数字）
+    property <float> scaled: round(abs(root.shown) * root.scale);
+    property <float> int-part: floor(root.scaled / root.scale);
+    property <float> frac-part: root.scaled - root.int-part * root.scale;
+    property <int> int-digits: root.int-part < 10 ? 1
+        : root.int-part < 100 ? 2
+        : root.int-part < 1000 ? 3
+        : root.int-part < 10000 ? 4
+        : root.int-part < 100000 ? 5
+        : root.int-part < 1000000 ? 6
+        : root.int-part < 10000000 ? 7
+        : root.int-part < 100000000 ? 8
+        : root.int-part < 1000000000 ? 9
+        : root.int-part < 10000000000 ? 10
+        : root.int-part < 100000000000 ? 11
+        : 12;
+    property <int> commas: root.group-thousands ? floor((root.int-digits - 1) / 3) : 0;
+    /// 第一组（最高位那组）的位数
+    property <int> lead: mod(root.int-digits - 1, 3) + 1;
+
+    property <length> digit-w: probe-digit.preferred-width;
+    property <length> comma-w: probe-comma.preferred-width;
+    property <length> dot-w: probe-dot.preferred-width;
+    property <length> minus-w: root.negative ? probe-minus.preferred-width : 0px;
+    property <length> int-w: root.int-digits * root.digit-w + root.commas * root.comma-w;
+
+    preferred-width: root.minus-w + root.int-w + (root.dec > 0 ? root.dot-w + root.dec * root.digit-w : 0px);
+    min-width: self.preferred-width;
+    horizontal-stretch: 0;
+    height: root.style.line-height;
+
+    accessible-role: AccessibleRole.text;
+    accessible-label: (root.negative ? "-" : "") + root.value.to-fixed(root.dec);
+
+    // 量字宽用的隐藏文本（"0" 在常见字体里是最宽的数字之一）
+    probe-digit := Text { visible: false; text: "0"; font-size: root.style.size; font-weight: root.style.weight; }
+    probe-comma := Text { visible: false; text: ","; font-size: root.style.size; font-weight: root.style.weight; }
+    probe-dot := Text { visible: false; text: "."; font-size: root.style.size; font-weight: root.style.weight; }
+    probe-minus := Text { visible: false; text: "-"; font-size: root.style.size; font-weight: root.style.weight; }
+
+    if root.negative: Text {
+        x: 0;
+        width: root.minus-w;
+        height: root.height;
+        text: "-";
+        font-size: root.style.size;
+        font-weight: root.style.weight;
+        color: root.color;
+        vertical-alignment: center;
+    }
+
+    // 整数部分：第 i 位（0 = 最高位）
+    for i in root.int-digits: Text {
+        x: root.minus-w + i * root.digit-w
+            + (root.commas > 0 ? root.commas - floor((root.int-digits - 1 - i) / 3) : 0) * root.comma-w;
+        width: root.digit-w;
+        height: root.height;
+        text: mod(floor(root.int-part / pow(10, root.int-digits - 1 - i)), 10);
+        font-size: root.style.size;
+        font-weight: root.style.weight;
+        color: root.color;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    // 千分位逗号：第 c 个逗号跟在第 lead + 3c 位数字后面
+    for c in root.commas: Text {
+        x: root.minus-w + (root.lead + 3 * c) * root.digit-w + c * root.comma-w;
+        width: root.comma-w;
+        height: root.height;
+        text: ",";
+        font-size: root.style.size;
+        font-weight: root.style.weight;
+        color: root.color;
+        vertical-alignment: center;
+    }
+
+    if root.dec > 0: Text {
+        x: root.minus-w + root.int-w;
+        width: root.dot-w;
+        height: root.height;
+        text: ".";
+        font-size: root.style.size;
+        font-weight: root.style.weight;
+        color: root.color;
+        vertical-alignment: center;
+    }
+
+    for j in root.dec: Text {
+        x: root.minus-w + root.int-w + root.dot-w + j * root.digit-w;
+        width: root.digit-w;
+        height: root.height;
+        text: mod(floor(root.frac-part / pow(10, root.dec - 1 - j)), 10);
+        font-size: root.style.size;
+        font-weight: root.style.weight;
+        color: root.color;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+/// 页面标题行：左边 `title` 字号的标题和可选副标题，右边放子元素（分段控件、日期导航等）。
+export component PageHeader {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> back-label;
+    callback back();
+
+    HorizontalLayout {
+        spacing: Theme.space-16;
+        cross-axis-alignment: center;
+
+        if root.back-label != "": IconButton {
+            icon: Icons.chevron-left;
+            tooltip: "返回" + root.back-label + "   Esc";
+            clicked => { root.back(); }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Label {
+                text: root.title;
+                style: Theme.title;
+                overflow: elide;
+            }
+            if root.subtitle != "": Label {
+                text: root.subtitle;
+                style: Theme.body;
+                color: Theme.text-2;
+                overflow: elide;
+            }
+        }
+
+        @children
+    }
+}

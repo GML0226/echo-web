@@ -1,0 +1,191 @@
+// 波波（吉祥物）与空状态。
+//
+// 规则（DESIGN.md 9）：颜色固定杏橘，只出现在情感时刻，每个视图最多一次；
+// 待机每 4–6 秒随机「眨眼」一次，点击轻轻弹一下，其他时候保持安静。只有波波可以弹跳。
+
+import { Theme } from "../theme.slint";
+import { Label } from "basics.slint";
+import { Button, ButtonKind } from "button.slint";
+
+/// 插画（assets/illustrations/，透明底）。统一用 @2x 图，按显示尺寸平滑缩放。
+export enum BoboPose {
+    idle,       // 待机
+    wave,       // 招手（主页问候、早安）
+    empty,      // 空状态
+    celebrate,  // 庆祝（成就、里程碑）
+    glasses,    // 戴眼镜（报告）
+    nap,        // 打盹（深夜、暂停记录）
+    surprised,  // 惊讶
+    tea,        // 捧茶（休息提醒）
+    blanket,    // 裹毯子（收工）
+    // 节日彩蛋（echo_core::festival）
+    newyear,    // 元旦 / 春节：小红围巾 + 灯笼
+    birthday,   // 生日：派对帽 + 小蛋糕
+    coder,      // 10.24 程序员节：耳机 + 小键盘
+    anniversary, // Echo 周年：捧一颗小星星
+}
+
+export component Bobo {
+    in property <BoboPose> pose: BoboPose.idle;
+    /// 显示高度（主页问候约 88，卡片里 48–64，空状态 120）
+    in property <length> size: 120px;
+    /// 待机眨眼。所在页面不可见时请设为 false，避免后台计时
+    in property <bool> idle-animation: true;
+    /// 点击轻弹
+    in property <bool> interactive: true;
+    callback clicked();
+
+    property <image> source:
+        root.pose == BoboPose.wave ? @image-url("../../../../assets/illustrations/bobo-wave@2x.png")
+        : root.pose == BoboPose.empty ? @image-url("../../../../assets/illustrations/bobo-empty@2x.png")
+        : root.pose == BoboPose.celebrate ? @image-url("../../../../assets/illustrations/bobo-celebrate@2x.png")
+        : root.pose == BoboPose.glasses ? @image-url("../../../../assets/illustrations/bobo-glasses@2x.png")
+        : root.pose == BoboPose.nap ? @image-url("../../../../assets/illustrations/bobo-nap@2x.png")
+        : root.pose == BoboPose.surprised ? @image-url("../../../../assets/illustrations/bobo-surprised@2x.png")
+        : root.pose == BoboPose.tea ? @image-url("../../../../assets/illustrations/bobo-tea@2x.png")
+        : root.pose == BoboPose.blanket ? @image-url("../../../../assets/illustrations/bobo-blanket@2x.png")
+        : root.pose == BoboPose.newyear ? @image-url("../../../../assets/illustrations/bobo-newyear@2x.png")
+        : root.pose == BoboPose.birthday ? @image-url("../../../../assets/illustrations/bobo-birthday@2x.png")
+        : root.pose == BoboPose.coder ? @image-url("../../../../assets/illustrations/bobo-1024@2x.png")
+        : root.pose == BoboPose.anniversary ? @image-url("../../../../assets/illustrations/bobo-anniversary@2x.png")
+        : @image-url("../../../../assets/illustrations/bobo-idle@2x.png");
+
+    // 眨眼：底部为原点的一次轻微「压扁—复原」
+    property <bool> blink;
+    property <int> blink-seed: 1;
+    // 轻弹：先上抬，再带弹性落回
+    property <bool> hop;
+
+    height: root.size;
+    width: root.source.height > 0 ? root.size * (root.source.width / root.source.height) : root.size;
+
+    accessible-role: image;
+    accessible-label: "波波";
+
+    img := Image {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        source: root.source;
+        image-fit: contain;
+        transform-origin: { x: self.width / 2, y: self.height };
+        transform-scale-x: root.blink ? 103% : 100%;
+        transform-scale-y: root.blink ? 95% : 100%;
+        animate transform-scale-x, transform-scale-y { duration: 90ms; easing: ease-in-out; }
+    }
+
+    states [
+        hopping when root.hop: {
+            img.y: -root.size * 0.1;
+            in {
+                animate img.y { duration: 140ms; easing: ease-out; }
+            }
+            out {
+                animate img.y { duration: 520ms; easing: ease-out-bounce; }
+            }
+        }
+    ]
+
+    // 每 4–6 秒眨一次（伪随机间隔）
+    Timer {
+        interval: 4000ms + mod(root.blink-seed * 1543, 2000) * 1ms;
+        running: root.idle-animation && !Theme.reduce-motion;
+        triggered => {
+            root.blink-seed += 1;
+            root.blink = true;
+            blink-end.running = true;
+        }
+    }
+    blink-end := Timer {
+        interval: 110ms;
+        running: false;
+        triggered => {
+            root.blink = false;
+            self.running = false;
+        }
+    }
+
+    hop-end := Timer {
+        interval: 150ms;
+        running: false;
+        triggered => {
+            root.hop = false;
+            self.running = false;
+        }
+    }
+
+    TouchArea {
+        enabled: root.interactive;
+        mouse-cursor: root.interactive ? pointer : default;
+        clicked => {
+            if (!Theme.reduce-motion && !root.hop) {
+                root.hop = true;
+                hop-end.running = true;
+            }
+            root.clicked();
+        }
+    }
+}
+
+/// 空状态：波波插画（120）+ 标题 + 波波说的话 + 可选操作按钮。在父元素里居中。
+///
+/// ```slint
+/// EmptyState {
+///     title: "今天还没有记录";
+///     message: "开着电脑忙一会儿，我就把今天记下来啦";
+/// }
+/// ```
+export component EmptyState {
+    in property <BoboPose> pose: BoboPose.empty;
+    in property <string> title;
+    in property <string> message;
+    in property <string> action-text;
+    /// 所在页面可见时为 true（控制波波的待机动画）
+    in property <bool> animate: true;
+    callback action();
+
+    min-height: 280px;
+    vertical-stretch: 1;
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 0;
+
+        HorizontalLayout {
+            alignment: center;
+            Bobo {
+                pose: root.pose;
+                size: 120px;
+                idle-animation: root.animate;
+            }
+        }
+        Rectangle { height: Theme.space-16; }
+        if root.title != "": Label {
+            text: root.title;
+            style: Theme.heading;
+            horizontal-alignment: center;
+        }
+        if root.message != "": Rectangle { height: Theme.space-4; }
+        if root.message != "": HorizontalLayout {
+            alignment: center;
+            Label {
+                max-width: 360px;
+                text: root.message;
+                style: Theme.body;
+                color: Theme.text-2;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+        if root.action-text != "": Rectangle { height: Theme.space-20; }
+        if root.action-text != "": HorizontalLayout {
+            alignment: center;
+            Button {
+                kind: ButtonKind.primary;
+                text: root.action-text;
+                clicked => { root.action(); }
+            }
+        }
+    }
+}

@@ -1,0 +1,24 @@
+---
+// 真实截图：浅色、深色各一张，按站点主题显示其中一张（CSS 控制，切主题不闪）。
+import { Image } from "astro:assets";
+import { shot } from "../lib/images";
+
+interface Props {
+  page: string;
+  alt: string;
+  eager?: boolean;
+  sizes?: string;
+}
+const { page, alt, eager = false, sizes = "(min-width: 1200px) 1120px, 100vw" } = Astro.props;
+const common = {
+  widths: [800, 1200, 1680, 2400],
+  sizes,
+  format: "webp" as const,
+  quality: 86,
+  loading: eager ? ("eager" as const) : ("lazy" as const),
+  decoding: "async" as const,
+};
+---
+
+<Image src={shot("light", page)} alt={alt} class="shot shot-light" {...common} />
+<Image src={shot("dark", page)} alt={alt} class="shot shot-dark" {...common} />

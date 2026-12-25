@@ -1,0 +1,149 @@
+---
+// 界面画廊：7 张真实截图（scripts/site-shots.ps1 生成），标签切换，随站点主题显示浅色或深色。
+import Icon from "./Icon.astro";
+import Shot from "./Shot.astro";
+import { dicts, fmt, type Lang } from "../i18n";
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const t = dicts[lang];
+const g = t.gallery;
+---
+
+<section class="section gallery" id="gallery" aria-labelledby="gallery-title">
+  <div class="wrap">
+    <p class="eyebrow reveal"><span class="eyebrow-icon"><Icon name="image" /></span>{g.eyebrow}</p>
+    <h2 id="gallery-title" class="h2 reveal">{g.title}</h2>
+    <p class="lead reveal">{g.body}</p>
+
+    <div class="tabs reveal" role="tablist" aria-label={g.eyebrow} data-gallery-tabs>
+      {
+        g.tabs.map((tab, i) => (
+          <button
+            role="tab"
+            id={`gt-${tab.id}`}
+            aria-controls={`gp-${tab.id}`}
+            aria-selected={i === 0 ? "true" : "false"}
+            tabindex={i === 0 ? 0 : -1}
+            data-tab={tab.id}
+          >
+            <Icon name={tab.icon} size={16} />
+            {tab.label}
+          </button>
+        ))
+      }
+    </div>
+
+    <div class="frame reveal">
+      {
+        g.tabs.map((tab, i) => (
+          <div class="panel" role="tabpanel" id={`gp-${tab.id}`} aria-labelledby={`gt-${tab.id}`} hidden={i !== 0}>
+            <Shot page={tab.id} alt={fmt(g.alt, { page: tab.label })} sizes="(min-width: 1168px) 1088px, 94vw" />
+          </div>
+        ))
+      }
+    </div>
+    {g.langNote && <p class="note">{g.langNote}</p>}
+  </div>
+</section>
+
+<script>
+  document.querySelectorAll<HTMLElement>("[data-gallery-tabs]").forEach((list) => {
+    const tabs = [...list.querySelectorAll<HTMLButtonElement>("[role=tab]")];
+    const select = (tab: HTMLButtonElement, focus = false) => {
+      tabs.forEach((t) => {
+        const on = t === tab;
+        t.setAttribute("aria-selected", String(on));
+        t.tabIndex = on ? 0 : -1;
+        document.getElementById(t.getAttribute("aria-controls")!)!.hidden = !on;
+      });
+      if (focus) tab.focus();
+      tab.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+    };
+    tabs.forEach((t, i) => {
+      t.addEventListener("click", () => select(t));
+      t.addEventListener("keydown", (e) => {
+        const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+        if (d) {
+          e.preventDefault();
+          e.stopPropagation();
+          select(tabs[(i + d + tabs.length) % tabs.length]!, true);
+        }
+      });
+    });
+  });
+</script>
+
+<style>
+  .tabs {
+    display: flex;
+    gap: 4px;
+    margin-top: 40px;
+    padding: 4px;
+    width: max-content;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    border-radius: var(--r-md);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+  .tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .tabs button {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+    height: 34px;
+    padding: 0 14px;
+    margin-bottom: 2px;
+    border-radius: 7px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-2);
+    transition:
+      background-color var(--dur-state) var(--ease),
+      color var(--dur-micro) var(--ease),
+      box-shadow var(--dur-state) var(--ease);
+  }
+  .tabs button:hover {
+    color: var(--text);
+  }
+  .tabs button[aria-selected="true"] {
+    background: var(--raised);
+    color: var(--text);
+    box-shadow: 0 2px 0 var(--border-strong);
+  }
+  .tabs button[aria-selected="true"] :global(.icon) {
+    color: var(--accent-strong);
+  }
+  .frame {
+    margin-top: 20px;
+    border-radius: var(--r-lg);
+    overflow: hidden;
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-window);
+    background: var(--surface);
+    aspect-ratio: 1200 / 780;
+  }
+  .panel {
+    animation: panel-in var(--dur-page) var(--ease);
+  }
+  .panel :global(img) {
+    width: 100%;
+  }
+  @keyframes panel-in {
+    from {
+      opacity: 0;
+    }
+  }
+  .note {
+    margin-top: 14px;
+    font-size: 13px;
+    color: var(--text-3);
+  }
+</style>

@@ -1,0 +1,307 @@
+// 屏幕使用页专用的图表：日视图（每小时柱 + 24 小时时间轴）、周视图堆叠柱、单系列柱、图例。
+// 月视图热力图、应用表格的行（图标、迷你趋势线）在 screen-calendar.slint。
+//
+// 入场动画：页面传入 `grow`（0 → 1，400ms，同页只播放一次），图表按它生长；之后数据变化时各自 400ms 过渡。
+
+import { Theme } from "../theme.slint";
+import { Label } from "basics.slint";
+import { Tooltip } from "tooltip.slint";
+
+import { TimelineTrack, TimelineSegment } from "timeline.slint";
+
+export struct ScreenTick { at: float, label: string }
+
+/// 单系列柱：`value` 是相对最大值的比例 0–1。
+export struct ScreenSimpleBar { value: float, label: string, tip: string, highlight: bool, future: bool }
+
+/// 堆叠柱的一段：`base` / `size` 是相对纵轴最大值的比例；`top` 为最上面一段（顶部圆角）。
+export struct ScreenBarSeg { base: float, size: float, app-id: int, other: bool, top: bool }
+
+export struct ScreenBar {
+    label: string,
+    sub: string,
+    tip: string,
+    today: bool,
+    future: bool,
+    segs: [ScreenBarSeg],
+}
+
+export struct ScreenLegendItem { app-id: int, name: string, other: bool }
+
+/// 坐标轴下方的刻度文字（`at` 0–1；首尾贴边对齐）。
+component TickRow {
+    in property <[ScreenTick]> ticks;
+    height: Theme.caption.line-height;
+
+    for t in root.ticks: Label {
+        width: self.preferred-width;
+        x: t.at <= 0 ? 0px : t.at >= 1 ? root.width - self.width : root.width * t.at - self.width / 2;
+        y: 0;
+        text: t.label;
+        style: Theme.caption;
+        color: Theme.text-3;
+    }
+}
+
+/// 一组等宽的柱子（每小时 / 每天），柱宽 : 间距 = 3 : 2，顶部圆角 4，悬停高亮 + tooltip。
+component BarRow {
+    in property <[ScreenSimpleBar]> bars;
+    in property <brush> color;
+    in property <brush> hover-color;
+    in property <float> grow: 1;
+
+    property <length> slot: root.width / max(1, root.bars.length);
+
+    // 基线
+    Rectangle {
+        y: root.height - 1px;
+        height: 1px;
+        background: Theme.border;
+    }
+
+    for b[i] in root.bars: Rectangle {
+        x: i * root.slot;
+        width: root.slot;
+        height: root.height;
+
+        ta := TouchArea { enabled: !b.future; }
+
+        Rectangle {
+            width: max(2px, root.slot * 0.6);
+            x: (parent.width - self.width) / 2;
+            property <float> fraction: min(1, b.value);
+            animate fraction { duration: Theme.move-number; easing: Theme.ease; }
+            height: self.fraction <= 0 ? 0px : max(Theme.radius-xs, (parent.height - Theme.space-4) * self.fraction * root.grow);
+            y: parent.height - self.height;
+            border-top-left-radius: min(Theme.radius-xs, self.width / 2);
+            border-top-right-radius: min(Theme.radius-xs, self.width / 2);
+            background: ta.has-hover ? root.hover-color : root.color;
+            animate background { duration: Theme.dur-micro; easing: Theme.ease; }
+        }
+
+        Tooltip {
+            text: b.tip;
+            active: ta.has-hover;
+        }
+    }
+}
+
+/// 日视图：上面是每小时用了多久（单系列柱），下面是按应用着色的 24 小时时间轴，再下面是刻度。
+/// 柱子和时间轴共用同一条横轴（从一天的起点开始）；今天会画一条「现在」的竖线。
+export component ScreenDayChart {
+    in property <[TimelineSegment]> segments;
+    in property <[ScreenSimpleBar]> hourly;
+    in property <[ScreenTick]> ticks;
+    in property <float> now-at: -1;
+    in property <float> grow: 1;
+
+    property <length> band-height: 28px;
+
+    VerticalLayout {
+        spacing: Theme.space-8;
+
+        BarRow {
+            height: 96px;
+            bars: root.hourly;
+            color: Theme.border-strong;
+            hover-color: Theme.accent;
+            grow: root.grow;
+        }
+
+        band := TimelineTrack {
+            height: root.band-height;
+            radius: Theme.radius-sm;
+            segments: root.segments;
+            grow: root.grow;
+
+            // 每 3 小时一道细缝，方便对照刻度
+            for k in 7: Rectangle {
+                x: (k + 1) * band.width / 8;
+                width: 1px;
+                height: band.height;
+                background: Theme.surface;
+            }
+
+            if root.now-at >= 0: Rectangle {
+                x: root.now-at * band.width - 1px;
+                width: 2px;
+                height: band.height;
+                background: Theme.text;
+            }
+        }
+
+        TickRow { ticks: root.ticks; }
+    }
+}
+
+/// 周视图：每天一根按应用堆叠的柱。Top 应用用各自的数据色，其余归「其他」（border-strong）。
+/// 左侧是纵轴刻度和水平网格线；未来的天只显示标签。
+export component ScreenStackedBars {
+    in property <[ScreenBar]> bars;
+    in property <[ScreenTick]> ticks;
+    in property <float> grow: 1;
+
+    property <length> axis-w: 40px;
+    property <length> top-pad: Theme.space-8;
+    property <length> slot: (root.width - root.axis-w) / max(1, root.bars.length);
+
+    VerticalLayout {
+        spacing: Theme.space-8;
+
+        plot := Rectangle {
+            height: 216px;
+            property <length> inner-h: self.height - root.top-pad - 1px;
+
+            for t in root.ticks: Rectangle {
+                property <length> line-y: root.top-pad + (1 - t.at) * plot.inner-h;
+
+                Rectangle {
+                    x: root.axis-w;
+                    y: parent.line-y;
+                    width: plot.width - root.axis-w;
+                    height: 1px;
+                    background: Theme.border;
+                }
+                Label {
+                    x: 0;
+                    y: parent.line-y - Theme.caption.line-height / 2;
+                    width: root.axis-w - Theme.space-8;
+                    text: t.label;
+                    style: Theme.caption;
+                    color: Theme.text-3;
+                    horizontal-alignment: right;
+                }
+            }
+
+            for bar[i] in root.bars: Rectangle {
+                x: root.axis-w + i * root.slot;
+                width: root.slot;
+                height: plot.height;
+
+                ta := TouchArea { enabled: !bar.future; }
+
+                // 悬停时整列浅底
+                Rectangle {
+                    x: Theme.space-4;
+                    width: parent.width - 2 * Theme.space-4;
+                    y: 0;
+                    height: parent.height - 1px;
+                    border-radius: Theme.radius-sm;
+                    background: ta.has-hover ? Theme.surface-hover : Theme.transparent;
+                    animate background { duration: Theme.dur-micro; easing: Theme.ease; }
+                }
+
+                for seg in bar.segs: Rectangle {
+                    property <float> size: seg.size;
+                    property <float> base: seg.base;
+                    animate size, base { duration: Theme.move-number; easing: Theme.ease; }
+                    property <length> h: self.size * plot.inner-h * root.grow;
+                    width: root.slot * 0.6;
+                    x: (root.slot - self.width) / 2;
+                    // 段与段之间留 1px 细缝
+                    height: max(0px, self.h - (seg.base > 0 ? 1px : 0px));
+                    y: root.top-pad + plot.inner-h - self.base * plot.inner-h * root.grow - self.h;
+                    border-top-left-radius: seg.top ? Theme.radius-xs : 0px;
+                    border-top-right-radius: seg.top ? Theme.radius-xs : 0px;
+                    background: seg.other ? Theme.data-other : Theme.data-color(seg.app-id);
+                }
+
+                Tooltip {
+                    prefer-side: true;
+                    text: bar.tip;
+                    active: ta.has-hover;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: root.axis-w;
+            spacing: 0;
+
+            for bar in root.bars: VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 0;
+                Label {
+                    text: bar.label;
+                    style: Theme.caption;
+                    font-weight: bar.today ? Theme.weight-medium : Theme.weight-regular;
+                    color: bar.today ? Theme.accent-strong : bar.future ? Theme.text-3 : Theme.text-2;
+                    horizontal-alignment: center;
+                }
+                Label {
+                    text: bar.sub;
+                    style: Theme.caption;
+                    color: Theme.text-3;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+/// 单系列柱 + 底部标签（应用详情的每日 / 24 小时分布）。
+export component ScreenSimpleBars {
+    in property <[ScreenSimpleBar]> bars;
+    in property <brush> color: Theme.accent;
+    in property <brush> hover-color: Theme.accent-hover;
+    in property <length> plot-height: 120px;
+    in property <float> grow: 1;
+
+    property <length> slot: root.width / max(1, root.bars.length);
+
+    VerticalLayout {
+        spacing: 6px;
+
+        BarRow {
+            height: root.plot-height;
+            bars: root.bars;
+            color: root.color;
+            hover-color: root.hover-color;
+            grow: root.grow;
+        }
+
+        Rectangle {
+            height: Theme.caption.line-height;
+            for b[i] in root.bars: Label {
+                width: 64px;
+                x: (i + 0.5) * root.slot - self.width / 2;
+                y: 0;
+                text: b.label;
+                style: Theme.caption;
+                font-weight: b.highlight ? Theme.weight-medium : Theme.weight-regular;
+                color: b.highlight ? Theme.accent-strong : Theme.text-3;
+                horizontal-alignment: center;
+            }
+        }
+    }
+}
+
+/// 图例：色块 + 应用名。
+export component ScreenLegend {
+    in property <[ScreenLegendItem]> items;
+
+    HorizontalLayout {
+        spacing: Theme.space-16;
+        alignment: start;
+
+        for item in root.items: HorizontalLayout {
+            spacing: 6px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    border-radius: Theme.radius-xs / 2;
+                    background: item.other ? Theme.data-other : Theme.data-color(item.app-id);
+                }
+            }
+            Label {
+                text: item.name;
+                style: Theme.caption;
+                color: Theme.text-2;
+                max-width: 140px;
+                overflow: elide;
+            }
+        }
+    }
+}

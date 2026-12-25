@@ -1,0 +1,512 @@
+// 设置页（DESIGN 11.5）：固定分类栏，下方内容独立滚动。
+// 数据和回调放在 `SettingsData`，Rust 侧在 src/pages/settings.rs 的 `setup()` 里接线。
+
+import { Theme } from "../theme.slint";
+import { ScrollView, PageHeader, Card, Label, Divider, VDivider, Dropdown, Switch, Button, ButtonKind, Icon, Icons, Bobo, BoboPose } from "../components.slint";
+import { SettingsNav, ThemeChoice, SettingRow, AccentSwatch, AppPicker, ConfirmDialog } from "settings-parts.slint";
+import { DeveloperPanel } from "developer.slint";
+import { BirthdayPicker } from "../components/celebrate-birthday.slint";
+
+
+/// 当前统计名单里的一项。
+export struct ListedApp {
+    exe: string,
+    label: string,
+}
+
+/// 设置页的数据与回调（Rust：`ui.global::<SettingsData>()`）。
+export global SettingsData {
+    in-out property <int> section;
+    callback refresh-section(int);
+
+    // ---- 外观
+    /// 当前强调色预设 0–5（与 AccentPreset::ALL 顺序一致）
+    in-out property <int> accent-index;
+    /// 主题：0 浅色 / 1 深色 / 2 跟随系统
+    in-out property <int> theme-index: 2;
+    callback set-accent(index: int);
+    callback set-theme(index: int);
+
+    // ---- 记录
+    /// 一天的起点：0:00–6:00 每半小时一项，-1 表示配置里是别的值（显示 day-start-text）
+    in-out property <int> day-start-index;
+    in property <string> day-start-text;
+    /// 离开判定：3 / 5 / 10 / 15 / 30 分钟，-1 同上
+    in-out property <int> idle-index;
+    in property <string> idle-text;
+    callback set-day-start(index: int);
+    callback set-idle(index: int);
+    in property <bool> record-failed;
+    in property <[string]> zone-options;
+    in-out property <int> zone-index;
+    callback set-zone(index: int);
+    in-out property <bool> allowlist;
+    callback set-allowlist(enabled: bool);
+    in property <[ListedApp]> listed;
+    callback add-listed(exe: string);
+    callback remove-listed(exe: string);
+    in-out property <bool> web-enabled;
+    in-out property <bool> web-store-titles: true;
+    in property <string> web-status;
+    callback set-web-enabled(on: bool);
+    callback set-web-store-titles(on: bool);
+
+    // ---- 隐私与数据
+    in property <bool> daemon-running;
+    in property <bool> paused;
+    in property <string> pause-status: "正在查询记录状态…";
+    /// 0：30 分钟 / 1：1 小时 / 2：直到明天
+    callback pause(kind: int);
+    callback resume();
+    in property <bool> exporting;
+    in property <string> export-message;
+    in property <bool> export-failed;
+    in property <bool> export-done;
+    callback export(json: bool);
+    callback open-export-dir();
+    in-out property <bool> confirm-delete;
+    in property <bool> deleting;
+    in property <string> delete-message;
+    in property <bool> delete-failed;
+    callback delete-all();
+
+    // ---- 通用
+    in-out property <bool> autostart;
+    in property <bool> autostart-available: true;
+    callback set-autostart(on: bool);
+
+    // ---- 更新
+    in-out property <bool> auto-update: true;
+    in property <bool> update-disabled;
+    callback set-auto-update(on: bool);
+    /// 0 未检查 / 1 检查中 / 2 已是最新 / 3 有新版本 / 4 下载中 / 5 正在启动安装 / 6 出错
+    in property <int> update-phase;
+    in property <string> update-text;
+    callback check-update();
+    callback install-update();
+    callback open-release-page();
+
+    // ---- 关于
+    in property <string> version;
+}
+
+/// 关于页里的一条致谢。
+component Credit {
+    in property <string> name;
+    in property <string> detail;
+    HorizontalLayout {
+        spacing: Theme.space-16;
+        Label { text: root.name; horizontal-stretch: 0; min-width: 140px; }
+        Label {
+            horizontal-stretch: 1;
+            text: root.detail;
+            color: Theme.text-2;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component SettingsPage {
+    in property <bool> active;
+
+    property <[string]> accent-names: ["杏橘", "薄荷", "晴空", "莓果", "琥珀", "石墨"];
+    property <[string]> day-starts: [
+        "0:00", "0:30", "1:00", "1:30", "2:00", "2:30", "3:00",
+        "3:30", "4:00", "4:30", "5:00", "5:30", "6:00"
+    ];
+    property <[string]> idle-options: ["3 分钟", "5 分钟", "10 分钟", "15 分钟", "30 分钟"];
+
+    property <length> side: max(Theme.content-padding, (root.width - 1400px) / 2);
+    property <length> nav-width: clamp((root.width - 2 * root.side) * 0.18, 148px, 224px);
+    property <int> section: SettingsData.section;
+    changed section => { scroll.scroll-y = 0; }
+    // 只在当前分类可见时读取对应的数据，返回同一分类也要刷新。
+    property <int> active-section: root.active ? root.section : -1;
+    changed active-section => {
+        if (self.active-section >= 0) { SettingsData.refresh-section(self.active-section); }
+    }
+
+    VerticalLayout {
+        padding-top: Theme.space-12;
+        spacing: Theme.space-16;
+        HorizontalLayout {
+            height: Theme.title.line-height;
+            padding-left: root.side;
+            padding-right: root.side;
+            PageHeader { title: "设置"; }
+        }
+        HorizontalLayout {
+            vertical-stretch: 1;
+            padding-left: root.side;
+            spacing: Theme.space-16;
+            VerticalLayout {
+                width: root.nav-width;
+                alignment: start;
+                SettingsNav { current <=> SettingsData.section; }
+            }
+            VDivider { }
+            scroll := ScrollView {
+                max-content-width: 0px;
+                inset-x: 0px;
+                inset-top: Theme.space-4;
+                spacing: Theme.space-24;
+                VerticalLayout {
+                    padding-left: Theme.space-12;
+                    padding-right: root.side;
+                    spacing: Theme.space-24;
+
+                    if root.section == 0: VerticalLayout {
+                        spacing: Theme.space-12;
+                        Label { text: "界面主题"; style: Theme.heading; }
+                        HorizontalLayout {
+                            spacing: Theme.space-16;
+                            for name[i] in ["浅色", "深色", "跟随系统"]: ThemeChoice {
+                                title: name;
+                                mode: i;
+                                selected: SettingsData.theme-index == i;
+                                choose => { SettingsData.set-theme(i); }
+                            }
+                        }
+                        SettingRow {
+                            title: "强调色";
+                            description: root.accent-names[SettingsData.accent-index] + " · 用于导航、按钮和图表";
+                            HorizontalLayout {
+                                spacing: Theme.space-8;
+                                for name[i] in root.accent-names: AccentSwatch {
+                                    index: i;
+                                    name: name;
+                                    selected: SettingsData.accent-index == i;
+                                    clicked => { SettingsData.set-accent(i); }
+                                }
+                            }
+                        }
+                    }
+
+                    // ------------------------------------------------ 通用
+                    if root.section == 0: Card {
+                        flat: true;
+                        title: "通用";
+                        spacing: 0;
+
+                        SettingRow {
+                            title: "开机启动";
+                            description: SettingsData.autostart-available
+                                ? "登录 Windows 后在后台开始记录"
+                                : "没有找到 EchoDaemon.exe，请使用安装版";
+                            Switch {
+                                accessible-name: "开机启动";
+                                enabled: SettingsData.autostart-available;
+                                checked <=> SettingsData.autostart;
+                                toggled(on) => { SettingsData.set-autostart(on); }
+                            }
+                        }
+                        Divider { }
+                        SettingRow {
+                            title: "自动更新";
+                            description: SettingsData.update-disabled
+                                ? "此自编译版本已关闭上游自动更新，避免被官方安装包覆盖"
+                                : "每天检查一次新版本，在你没打开 Echo 窗口时于后台安装";
+                            Switch {
+                                accessible-name: "自动更新";
+                                enabled: !SettingsData.update-disabled;
+                                checked <=> SettingsData.auto-update;
+                                toggled(on) => { SettingsData.set-auto-update(on); }
+                            }
+                        }
+                        Divider { }
+                        SettingRow {
+                            title: "生日";
+                            description: "这一天波波会换上节日装扮，只保存在本机";
+                            BirthdayPicker { }
+                        }
+                        Divider { }
+                        SettingRow {
+                            title: "界面语言";
+                            Label { text: "简体中文"; color: Theme.text-2; }
+                        }
+                    }
+
+                    // ------------------------------------------------ 记录
+                    if root.section == 1: Card {
+                        flat: true;
+                        title: "记录规则";
+                        spacing: 0;
+
+                        if SettingsData.record-failed: Label {
+                            text: "保存失败，已恢复之前的记录规则。请检查数据目录的写入权限。";
+                            color: Theme.danger;
+                            wrap: word-wrap;
+                        }
+                        SettingRow {
+                            title: "统计与提醒时区";
+                            description: "固定后，统计和提醒始终使用所选时区";
+                            Dropdown {
+                                width: 176px;
+                                items: SettingsData.zone-options;
+                                current-index <=> SettingsData.zone-index;
+                                selected(i) => { SettingsData.set-zone(i); }
+                            }
+                        }
+                        Divider { }
+                        SettingRow {
+                            title: "一天的起点";
+                            description: "在这个时间之前的使用记在前一天";
+                            Dropdown {
+                                width: 140px;
+                                items: root.day-starts;
+                                placeholder: SettingsData.day-start-text;
+                                current-index <=> SettingsData.day-start-index;
+                                selected(i) => { SettingsData.set-day-start(i); }
+                            }
+                        }
+                        Divider { }
+                        SettingRow {
+                            title: "离开判定";
+                            description: "没有键盘和鼠标操作超过这个时长，算作离开";
+                            Dropdown {
+                                width: 140px;
+                                items: root.idle-options;
+                                placeholder: SettingsData.idle-text;
+                                current-index <=> SettingsData.idle-index;
+                                selected(i) => { SettingsData.set-idle(i); }
+                            }
+                        }
+                        Divider { }
+                        SettingRow {
+                            title: "应用统计白名单";
+                            description: "开启后只统计白名单中的应用，关闭后使用排除名单";
+                            Switch {
+                                accessible-name: "应用统计白名单";
+                                checked <=> SettingsData.allowlist;
+                                toggled(on) => { SettingsData.set-allowlist(on); }
+                            }
+                        }
+                        Divider { }
+                        SettingRow {
+                            title: SettingsData.allowlist ? "白名单" : "排除名单";
+                            description: SettingsData.allowlist
+                                ? (SettingsData.listed.length == 0
+                                    ? "白名单为空，暂不统计任何应用的使用时间和输入"
+                                    : "只统计以下 " + SettingsData.listed.length + " 个应用的使用时间和输入")
+                                : "忽略名单中应用的使用时间和输入";
+                            AppPicker {
+                                picked(exe) => { SettingsData.add-listed(exe); }
+                            }
+                        }
+                        if SettingsData.listed.length > 0: VerticalLayout {
+                            padding-bottom: Theme.space-4;
+                            for app in SettingsData.listed: Rectangle {
+                                height: 40px;
+                                border-radius: Theme.radius-sm;
+                                background: row-ta.has-hover ? Theme.surface-2 : Theme.transparent;
+                                row-ta := TouchArea { }
+                                HorizontalLayout {
+                                    padding-left: Theme.space-12;
+                                    spacing: Theme.space-12;
+                                    cross-axis-alignment: center;
+                                    Label {
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
+                                        text: app.label;
+                                    }
+                                    Label {
+                                        overflow: elide;
+                                        max-width: 200px;
+                                        text: app.exe;
+                                        style: Theme.caption;
+                                        color: Theme.text-3;
+                                    }
+                                    Button {
+                                        kind: ButtonKind.text;
+                                        text: "移除";
+                                        clicked => { SettingsData.remove-listed(app.exe); }
+                                    }
+                                }
+                            }
+                        }
+                        Divider { }
+                        SettingRow {
+                            title: "网站统计";
+                            description: "启用后在本机监听 127.0.0.1 端口，接收 Echo Web Time 浏览器扩展的网页停留时间";
+                            Switch {
+                                accessible-name: "网站统计";
+                                checked <=> SettingsData.web-enabled;
+                                toggled(on) => { SettingsData.set-web-enabled(on); }
+                            }
+                        }
+                        if SettingsData.web-enabled: SettingRow {
+                            title: "保存页面标题";
+                            description: "关闭后只保存域名、路径和时长；无论如何都不保存网址参数与 # 片段";
+                            Switch {
+                                accessible-name: "保存页面标题";
+                                checked <=> SettingsData.web-store-titles;
+                                toggled(on) => { SettingsData.set-web-store-titles(on); }
+                            }
+                        }
+                        if SettingsData.web-enabled: Label {
+                            text: SettingsData.web-status;
+                            style: Theme.caption;
+                            color: Theme.text-2;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    // ------------------------------------------------ 隐私与数据
+                    if root.section == 2: Card {
+                        flat: true;
+                        title: "本机数据";
+                        spacing: 0;
+
+                        HorizontalLayout {
+                            padding-top: Theme.space-8;
+                            padding-bottom: Theme.space-12;
+                            spacing: Theme.space-8;
+                            Icon {
+                                source: Icons.info;
+                                size: Theme.icon-size-sm;
+                                y: (Theme.body.line-height - self.height) / 2;
+                            }
+                            Label {
+                                horizontal-stretch: 1;
+                                text: "所有数据只保存在这台电脑上，Echo 不联网。按键只计数，不记录内容。";
+                                color: Theme.text-2;
+                                wrap: word-wrap;
+                            }
+                        }
+                        Divider { }
+                        SettingRow {
+                            title: SettingsData.paused ? "记录已暂停" : "暂停记录";
+                            description: SettingsData.pause-status;
+                            if !SettingsData.paused: HorizontalLayout {
+                                spacing: Theme.space-8;
+                                Button { text: "30 分钟"; enabled: SettingsData.daemon-running; clicked => { SettingsData.pause(0); } }
+                                Button { text: "1 小时"; enabled: SettingsData.daemon-running; clicked => { SettingsData.pause(1); } }
+                                Button { text: "直到明天"; enabled: SettingsData.daemon-running; clicked => { SettingsData.pause(2); } }
+                            }
+                            if SettingsData.paused: Button {
+                                text: "继续记录";
+                                icon: Icons.play;
+                                kind: ButtonKind.primary;
+                                clicked => { SettingsData.resume(); }
+                            }
+                        }
+                        Divider { }
+                        SettingRow {
+                            title: "导出数据";
+                            description: SettingsData.export-message != "" ? SettingsData.export-message
+                                : "导出为 CSV（每张表一个文件）或 JSON，保存到你选择的文件夹";
+                            description-danger: SettingsData.export-failed;
+                            if SettingsData.export-done: Button {
+                                kind: ButtonKind.text;
+                                text: "打开文件夹";
+                                clicked => { SettingsData.open-export-dir(); }
+                            }
+                            Button {
+                                text: "CSV";
+                                icon: Icons.download;
+                                enabled: !SettingsData.exporting;
+                                clicked => { SettingsData.export(false); }
+                            }
+                            Button {
+                                text: "JSON";
+                                icon: Icons.download;
+                                enabled: !SettingsData.exporting;
+                                clicked => { SettingsData.export(true); }
+                            }
+                        }
+                        Divider { }
+                        SettingRow {
+                            title: "删除全部数据";
+                            description: SettingsData.delete-message != "" ? SettingsData.delete-message
+                                : "清空所有使用记录和统计，设置会保留";
+                            description-danger: SettingsData.delete-failed;
+                            Button {
+                                kind: ButtonKind.text;
+                                destructive: true;
+                                icon: Icons.trash-2;
+                                text: "删除全部数据";
+                                clicked => { SettingsData.confirm-delete = true; }
+                            }
+                        }
+                    }
+
+                    if root.section == 4: DeveloperPanel {
+                        status: SettingsData.pause-status;
+                        version: SettingsData.version;
+                    }
+
+                    // ------------------------------------------------ 关于
+                    if root.section == 3: Card {
+                        flat: true;
+                        spacing: Theme.space-16;
+
+                        HorizontalLayout {
+                            spacing: Theme.space-16;
+                            Bobo {
+                                pose: BoboPose.idle;
+                                size: 88px;
+                                idle-animation: root.active;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Label { text: "Echo"; style: Theme.title; }
+                                Label { text: "版本 " + SettingsData.version; style: Theme.caption; color: Theme.text-2; }
+                                Label { text: "你和 Windows 的每一天，都值得被记住。"; style: Theme.caption; color: Theme.text-2; }
+                            }
+                        }
+                        Divider { }
+                        SettingRow {
+                            title: SettingsData.update-phase == 3 ? "发现新版本" : "检查更新";
+                            description: SettingsData.update-text != "" ? SettingsData.update-text
+                                : "从 GitHub 获取最新版本，不会上传任何数据";
+                            description-danger: SettingsData.update-phase == 6;
+                            HorizontalLayout {
+                                spacing: Theme.space-8;
+                                if SettingsData.update-phase == 3: Button {
+                                    kind: ButtonKind.text;
+                                    text: "更新内容";
+                                    clicked => { SettingsData.open-release-page(); }
+                                }
+                                if SettingsData.update-phase == 3: Button {
+                                    kind: ButtonKind.primary;
+                                    icon: Icons.download;
+                                    text: "立即更新";
+                                    clicked => { SettingsData.install-update(); }
+                                }
+                                if SettingsData.update-phase != 3: Button {
+                                    text: SettingsData.update-phase == 1 ? "正在检查…"
+                                        : SettingsData.update-phase == 4 ? "正在下载…"
+                                        : SettingsData.update-phase == 5 ? "正在安装…" : "检查更新";
+                                    enabled: SettingsData.update-phase != 1 && SettingsData.update-phase != 4
+                                        && SettingsData.update-phase != 5;
+                                    clicked => { SettingsData.check-update(); }
+                                }
+                            }
+                        }
+                        Divider { }
+                        Label { text: "开源致谢"; style: Theme.body-strong; }
+                        VerticalLayout {
+                            spacing: Theme.space-8;
+                            Credit { name: "Slint"; detail: "界面基于 Slint 构建，GPL-3.0 许可 · slint.dev"; }
+                            Credit { name: "Lucide"; detail: "图标，ISC 许可 · lucide.dev"; }
+                            Credit { name: "SQLite"; detail: "本地数据库，公有领域 · sqlite.org"; }
+                            Credit { name: "HarmonyOS Sans"; detail: "界面字体，HarmonyOS Sans Fonts License"; }
+                            Credit { name: "Rust crates"; detail: "rusqlite、serde、toml、time、windows-sys 等，MIT / Apache-2.0 许可"; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if SettingsData.confirm-delete: ConfirmDialog {
+        width: root.width;
+        height: root.height;
+        title: "删除全部数据？";
+        message: "所有屏幕使用、键盘统计、成就和仪式记录都会被永久删除，无法恢复。设置会保留。建议先导出一份。";
+        confirm-text: SettingsData.deleting ? "正在删除…" : "删除";
+        busy: SettingsData.deleting;
+        confirmed => { SettingsData.delete-all(); }
+        cancelled => { SettingsData.confirm-delete = false; }
+    }
+}

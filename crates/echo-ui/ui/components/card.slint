@@ -1,0 +1,332 @@
+// 卡片、进度条 / 横条、标签（chip）、键帽。
+
+import { Theme } from "../theme.slint";
+import { Label, Icon, Divider, FocusRing, KeyboardFocus } from "basics.slint";
+import { Icons } from "icons.slint";
+import { Button, ButtonKind } from "button.slint";
+
+/// 卡片：surface + 1px border + 2px 实色底唇（shadow-card），圆角 14，内边距 20（`compact` 时 16）。
+/// 标题用 heading；标题右侧可以放一个文字按钮（`action-text`）。子元素竖向排列，间距 12。
+///
+/// ```slint
+/// Card {
+///     title: "最常用应用";
+///     action-text: "查看全部";
+///     action-clicked => { Router.go(Page.screen); }
+///     Label { text: "..."; }
+/// }
+/// ```
+export component Card inherits Rectangle {
+    in property <string> title;
+    in property <bool> compact;
+    /// 无框分区（Notion 式）：没有底色、描边和左右内边距，只保留标题行和内容
+    in property <bool> flat;
+    in property <string> action-text;
+    /// 子元素之间的间距
+    in property <length> spacing: Theme.space-12;
+    callback action-clicked();
+
+    background: root.flat ? Theme.transparent : Theme.surface;
+    border-width: root.flat ? 0px : 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-lg;
+    drop-shadow-offset-x: Theme.shadow-card.x;
+    drop-shadow-offset-y: Theme.shadow-card.y;
+    drop-shadow-blur: Theme.shadow-card.blur;
+    drop-shadow-color: root.flat ? Theme.transparent : Theme.shadow-card.color;
+
+    VerticalLayout {
+        padding: root.flat ? 0px : root.compact ? Theme.space-16 : Theme.space-20;
+        spacing: root.spacing;
+
+        if root.title != "" || root.action-text != "": HorizontalLayout {
+            spacing: Theme.space-8;
+            cross-axis-alignment: center;
+            min-height: Theme.heading.line-height;
+            padding-bottom: root.flat && root.spacing == 0px ? Theme.space-8 : 0px;
+
+            Label {
+                text: root.title;
+                style: Theme.heading;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            if root.action-text != "": Button {
+                kind: ButtonKind.text;
+                text: root.action-text;
+                height: 24px;
+                clicked => { root.action-clicked(); }
+            }
+        }
+        // 无框分区：标题下一条细线（Notion 式的分组标题）
+        if root.flat && root.title != "": Divider { }
+
+        @children
+    }
+}
+
+/// 进度条 / 占比横条：高 6，全圆角，轨道 surface-2。`value` 取 0–1，变化时 400ms 生长。
+export component ProgressBar {
+    in property <float> value;
+    in property <float> grow: 1;
+    // 只插值目标比例。入场由页面统一驱动，改变窗口尺寸时直接跟随可用宽度。
+    property <float> share: clamp(root.value, 0, 1);
+    animate share { duration: Theme.move-number; easing: Theme.ease; }
+    in property <brush> color: Theme.accent;
+    in property <brush> track: Theme.surface-2;
+
+    in property <length> thickness: 8px;
+
+    height: root.thickness;
+    min-width: 24px;
+    horizontal-stretch: 1;
+
+    accessible-role: progress-indicator;
+    accessible-value: round(max(0, min(1, root.value)) * 100) + "%";
+
+    Rectangle {
+        background: root.track;
+        border-radius: self.height / 2;
+    }
+
+    Rectangle {
+        x: 0;
+        height: parent.height;
+        // 有值时至少保留一个圆点，避免出现「看不见的 0.1%」
+        width: root.share <= 0 ? 0px : max(root.height, root.width * root.share) * root.grow;
+        background: root.color;
+        border-radius: self.height / 2;
+    }
+}
+
+export enum ChipTone { neutral, accent, success, warning, danger }
+
+/// 标签：高 22，全圆角，caption 字号；默认 surface-2 底 + text-2 字，表示状态时用对应的浅底和前景色。
+/// 环比数据一律用 neutral，不用红绿色评判好坏。
+export component Chip {
+    in property <string> text;
+    in property <image> icon;
+    in property <ChipTone> tone: ChipTone.neutral;
+
+    property <color> fg: root.tone == ChipTone.accent ? Theme.accent-strong
+        : root.tone == ChipTone.success ? Theme.success
+        : root.tone == ChipTone.warning ? Theme.warning
+        : root.tone == ChipTone.danger ? Theme.danger
+        : Theme.text-2;
+    property <color> bg: root.tone == ChipTone.accent ? Theme.accent-soft
+        : root.tone == ChipTone.success ? Theme.success-soft
+        : root.tone == ChipTone.warning ? Theme.warning-soft
+        : root.tone == ChipTone.danger ? Theme.danger-soft
+        : Theme.surface-2;
+
+    height: 24px;
+    horizontal-stretch: 0;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+
+    Rectangle {
+        background: root.bg;
+        border-radius: self.height / 2;
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: Theme.space-4;
+        cross-axis-alignment: center;
+
+        if root.icon.width > 0: Icon {
+            source: root.icon;
+            size: 12px;
+            color: root.fg;
+        }
+        Label {
+            text: root.text;
+            style: Theme.caption;
+            font-weight: Theme.weight-semibold;
+            color: root.fg;
+        }
+    }
+}
+
+/// 键帽：surface-2 底 + 1px border-strong，圆角 4，caption 字号的 Medium 字重，高 22。
+///
+/// ```slint
+/// HorizontalLayout { spacing: 4px; Keycap { text: "Ctrl"; } Keycap { text: "C"; } }
+/// ```
+export component Keycap {
+    in property <string> text;
+
+    height: 26px;
+    min-width: 26px;
+    horizontal-stretch: 0;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+
+    // 键帽：下沿 3px 的底唇，像一颗真的按键
+    Rectangle {
+        y: 3px;
+        height: parent.height - 3px;
+        background: Theme.border-strong;
+        border-radius: Theme.radius-sm;
+    }
+    Rectangle {
+        height: parent.height - 3px;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        border-radius: Theme.radius-sm;
+    }
+
+    HorizontalLayout {
+        height: parent.height - 3px;
+        padding-left: 7px;
+        padding-right: 7px;
+        alignment: center;
+        Label {
+            text: root.text;
+            style: Theme.caption;
+            font-weight: Theme.weight-medium;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+/// 提示块（Notion 的 callout）：浅灰底、圆角，左边一个图标，中间一两行字，右边可放一个按钮（子元素）。
+///
+/// ```slint
+/// Callout { icon: Icons.pause; text: "后台记录未运行"; Button { text: "启动"; } }
+/// ```
+export component Callout inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <string> detail;
+    in property <ChipTone> tone: ChipTone.neutral;
+
+    background: root.tone == ChipTone.accent ? Theme.accent-soft
+        : root.tone == ChipTone.warning ? Theme.warning-soft
+        : root.tone == ChipTone.danger ? Theme.danger-soft
+        : Theme.surface-2;
+    border-radius: Theme.radius-md;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+
+    HorizontalLayout {
+        padding-left: Theme.space-16;
+        padding-right: Theme.space-12;
+        padding-top: Theme.space-12;
+        padding-bottom: Theme.space-12;
+        spacing: Theme.space-12;
+
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: root.icon;
+                size: 18px;
+                color: root.tone == ChipTone.accent ? Theme.accent-strong
+                    : root.tone == ChipTone.warning ? Theme.warning
+                    : root.tone == ChipTone.danger ? Theme.danger
+                    : Theme.text-2;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 0;
+            Label {
+                text: root.text;
+                style: Theme.body-strong;
+                wrap: word-wrap;
+            }
+            if root.detail != "": Label {
+                text: root.detail;
+                style: Theme.caption;
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            @children
+        }
+    }
+}
+
+/// 页面入口（报告 / 成就）：整张可点，悬停变底色，右侧箭头。
+export component EntryCard inherits Rectangle {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> text;
+    callback clicked();
+
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    background: ta.pressed ? Theme.surface-pressed : ta.has-hover ? Theme.surface-hover : Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-lg;
+    drop-shadow-offset-x: Theme.shadow-card.x;
+    drop-shadow-offset-y: Theme.shadow-card.y;
+    drop-shadow-blur: Theme.shadow-card.blur;
+    drop-shadow-color: Theme.shadow-card.color;
+    animate background { duration: Theme.dur-micro; easing: Theme.ease; }
+
+    accessible-role: button;
+    accessible-label: root.title;
+    accessible-action-default => { root.clicked(); }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    focus := KeyboardFocus {
+        activated => { root.clicked(); }
+    }
+    FocusRing {
+        show: focus.show-ring;
+        radius: Theme.radius-lg;
+    }
+
+    HorizontalLayout {
+        padding: Theme.space-12;
+        spacing: Theme.space-8;
+
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 32px;
+                height: 32px;
+                border-radius: Theme.radius-md;
+                background: Theme.accent-soft;
+                Icon {
+                    source: root.icon;
+                    color: Theme.accent-strong;
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Label {
+                text: root.title;
+                style: Theme.body-strong;
+                overflow: elide;
+            }
+            if root.text != "": Label {
+                text: root.text;
+                style: Theme.caption;
+                color: Theme.text-2;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: Icons.chevron-right;
+                size: Theme.icon-size-sm;
+                color: Theme.text-3;
+            }
+        }
+    }
+}
