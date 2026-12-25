@@ -27,6 +27,7 @@ const STORAGE_KEYS = Object.freeze({
   settings: "echoWebTime.settings",
   pending: "echoWebTime.pending",
   clientId: "echoWebTime.clientId",
+  icons: "echoWebTime.icons",
 });
 
 const MESSAGE = Object.freeze({
@@ -53,6 +54,9 @@ let pending = [];
 let pendingWriteChain = Promise.resolve();
 let clientId = "";
 let browserName = "Chrome";
+/** 已经上报过图标的主域名（持久化，最多 500 个）。 */
+let sentIcons = new Set();
+let iconWriteChain = Promise.resolve();
 const tracker = Tracker.createTracker();
 
 let initialized = false;
@@ -174,6 +178,7 @@ function handleTrackerEvents(events) {
     pending.push(page);
     changed = true;
     while (pending.length > Protocol.MAX_PENDING) pending.shift();
+    maybeSendIcon(page.url).catch(() => {});
 
     persistPending().then(() => {
       if (!isSocketReady()) return;
@@ -184,6 +189,71 @@ function handleTrackerEvents(events) {
     });
   }
   if (changed) updateBadge();
+}
+
+// ------------------------------------------------------------- 网站图标
+
+const MAX_ICON_BYTES = 64 * 1024;
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+function bytesToBase64(bytes) {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function persistSentIcons() {
+  const list = Array.from(sentIcons).slice(-500);
+  iconWriteChain = iconWriteChain
+    .catch(() => {})
+    .then(() => Ext.storageSet({ [STORAGE_KEYS.icons]: list }))
+    .catch(() => {});
+  return iconWriteChain;
+}
+
+/**
+ * 每个主域名只上报一次 32px favicon（Chrome/Edge 的 _favicon 接口）。
+ * 失败静默跳过：图标只是装饰，不能影响页面计时与待发队列。
+ */
+async function maybeSendIcon(pageUrl) {
+  if (browserName === "Firefox") return; // Firefox 没有 _favicon 接口，界面显示首字母占位
+  const host = Protocol.displayHost(pageUrl);
+  const domain = Protocol.mainDomain(host);
+  if (!domain || sentIcons.has(domain)) return;
+  if (!isSocketReady()) return;
+  const runtime =
+    typeof chrome !== "undefined" && chrome.runtime
+      ? chrome.runtime
+      : typeof browser !== "undefined" && browser.runtime
+        ? browser.runtime
+        : null;
+  if (!runtime || typeof runtime.getURL !== "function") return;
+  try {
+    const iconUrl =
+      runtime.getURL("/_favicon/?page_url=") +
+      encodeURIComponent(pageUrl) +
+      "&size=32";
+    const response = await fetch(iconUrl);
+    if (!response.ok) return;
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.length < 8 || bytes.length > MAX_ICON_BYTES) return;
+    for (let i = 0; i < PNG_SIGNATURE.length; i += 1) {
+      if (bytes[i] !== PNG_SIGNATURE[i]) return;
+    }
+    const payload = {
+      type: "icons",
+      icons: [{ domain, png: bytesToBase64(bytes) }],
+    };
+    if (sendJson(payload)) {
+      sentIcons.add(domain);
+      persistSentIcons();
+    }
+  } catch (_) {
+    /* 图标失败不影响统计 */
+  }
 }
 
 // ------------------------------------------------------------- transport
@@ -696,13 +766,18 @@ async function boot() {
 
   let stored = {};
   try {
-    stored = (await Ext.storageGet([STORAGE_KEYS.settings, STORAGE_KEYS.pending, STORAGE_KEYS.clientId])) || {};
+    stored = (await Ext.storageGet([STORAGE_KEYS.settings, STORAGE_KEYS.pending, STORAGE_KEYS.clientId, STORAGE_KEYS.icons])) || {};
   } catch (err) {
     logWarn("读取本地存储失败，将使用默认值", err);
   }
 
   settings = Protocol.sanitizeSettings(stored[STORAGE_KEYS.settings]);
   pending = Protocol.sanitizePending(stored[STORAGE_KEYS.pending]);
+  sentIcons = new Set(
+    Array.isArray(stored[STORAGE_KEYS.icons])
+      ? stored[STORAGE_KEYS.icons].filter((value) => typeof value === "string" && value.length > 0)
+      : []
+  );
   clientId =
     typeof stored[STORAGE_KEYS.clientId] === "string" && stored[STORAGE_KEYS.clientId].trim().length > 0
       ? stored[STORAGE_KEYS.clientId]

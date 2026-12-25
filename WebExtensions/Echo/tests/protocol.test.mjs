@@ -44,6 +44,19 @@ test("cleanUrl 拒绝非 http/https、空值与畸形 URL", () => {
   }
 });
 
+test("mainDomain 把同一站点的子域名归并到主域名", () => {
+  assert.equal(P.mainDomain("cn.bing.com"), "bing.com");
+  assert.equal(P.mainDomain("mail.google.com"), "google.com");
+  assert.equal(P.mainDomain("bbs.nga.cn"), "nga.cn");
+  assert.equal(P.mainDomain("www.example.com.cn"), "example.com.cn");
+  assert.equal(P.mainDomain("a.b.example.co.uk"), "example.co.uk");
+  assert.equal(P.mainDomain("example.com"), "example.com");
+  assert.equal(P.mainDomain("localhost"), "localhost");
+  assert.equal(P.mainDomain("127.0.0.1"), "127.0.0.1");
+  assert.equal(P.mainDomain("example.com:8080"), "example.com");
+  assert.equal(P.mainDomain(""), "");
+});
+
 test("normalizeTitle 去首尾空白并截断到 300 个 Unicode 码点", () => {
   assert.equal(P.normalizeTitle("  Hello  World \n"), "Hello  World");
   assert.equal(P.normalizeTitle(undefined), "");

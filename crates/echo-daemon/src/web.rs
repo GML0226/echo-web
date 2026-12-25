@@ -18,8 +18,9 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use echo_core::config::Config;
-use echo_core::web::{self, WebClientMessage, WebSpan};
+use echo_core::web::{self, WebClientMessage, WebIconDraft, WebSpan};
 use echo_core::Db;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::json;
 use tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tungstenite::http::StatusCode;
@@ -32,6 +33,7 @@ use crate::app::Daemon;
 
 const FLUSH_THRESHOLD: usize = 16;
 const MAX_PENDING: usize = 5000;
+const MAX_ICON_BYTES: usize = 64 * 1024;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(150);
 const ACCEPT_SLEEP: Duration = Duration::from_millis(50);
@@ -406,9 +408,55 @@ impl WebManager {
                     WebClientMessage::Events(drafts) => {
                         self.handle_events(conn_id, &drafts, db, config, now);
                     }
+                    WebClientMessage::Icons(icons) => {
+                        self.handle_icons(conn_id, &icons, db, config, now);
+                    }
                     WebClientMessage::Unknown => {}
                 }
             }
+        }
+    }
+
+    /// 网站图标：扩展以 base64 上报 32px PNG；校验通过后按主域名缓存，失败静默忽略。
+    fn handle_icons(
+        &mut self,
+        conn_id: u64,
+        icons: &[WebIconDraft],
+        db: &mut Db,
+        config: &Config,
+        now: i64,
+    ) {
+        let Some(authorized) = self.clients.get(&conn_id).map(|c| c.authorized) else {
+            return;
+        };
+        let _ = config;
+        if !authorized {
+            self.send_json(
+                conn_id,
+                json!({"type":"error","code":"unauthorized","message":"需要 token"}),
+            );
+            self.close_client(conn_id);
+            self.clients.remove(&conn_id);
+            return;
+        }
+        let mut valid = Vec::new();
+        for icon in icons {
+            let Ok(bytes) = STANDARD.decode(icon.png_base64.as_bytes()) else {
+                continue;
+            };
+            if bytes.len() < 8
+                || bytes.len() > MAX_ICON_BYTES
+                || bytes[..8] != [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]
+            {
+                continue;
+            }
+            valid.push((icon.domain.clone(), bytes));
+        }
+        if valid.is_empty() {
+            return;
+        }
+        if let Err(e) = db.upsert_web_icons(&valid, now) {
+            echo_core::log_warn!("保存网站图标失败：{e}");
         }
     }
 

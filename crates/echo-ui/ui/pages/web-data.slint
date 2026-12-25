@@ -6,6 +6,9 @@ export struct WebSiteRow {
     duration: string,
     share: float,
     pages: int,
+    icon: image,
+    initial: string,
+    color-index: int,
 }
 
 /// 页面明细的一行。
@@ -14,6 +17,9 @@ export struct WebPageRow {
     url-line: string,
     duration: string,
     last-seen: string,
+    icon: image,
+    initial: string,
+    color-index: int,
 }
 
 /// 时间分布柱。
@@ -37,9 +43,14 @@ export global WebData {
     in-out property <bool> has-data;
     /// 配置里是否启用了网站统计（关闭后仍可查看已有记录）
     in-out property <bool> enabled;
-    /// 0 = 今天，1 = 本周，2 = 本月
-    in-out property <int> period: 1;
+    /// 0 = 日，1 = 周，2 = 月
+    in-out property <int> mode: 1;
+    /// 「12月8日 – 12月14日」
     in-out property <string> range-label;
+    /// 期间包含今天（不显示「回到今天」）
+    in-out property <bool> is-current: true;
+    /// 还能往后翻（不能翻到未来）
+    in-out property <bool> can-next;
 
     // 汇总
     in-out property <string> total-caption;
@@ -59,5 +70,8 @@ export global WebData {
 
     in-out property <string> privacy-note: "只保存域名、去掉查询参数和 # 片段的地址、可选标题与时长；数据只在本机，不读取页面内容、输入、密码或 Cookie。";
 
-    callback select-period(index: int);
+    callback select-mode(index: int);
+    callback prev();
+    callback next();
+    callback go-today();
 }

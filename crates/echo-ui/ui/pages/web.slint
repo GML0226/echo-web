@@ -4,7 +4,8 @@
 import { Theme, Layout } from "../theme.slint";
 import {
     ScrollView, PageHeader, EmptyState, Card, Label, Icons, SegmentedControl,
-    TabularNumber, ProgressBar, VDivider, Tooltip, Callout, ChipTone
+    TabularNumber, ProgressBar, VDivider, Tooltip, Callout, ChipTone,
+    Button, ButtonKind, IconButton
 } from "../components.slint";
 import { WebData, WebSiteRow, WebPageRow, WebBar, WebStat } from "web-data.slint";
 
@@ -24,6 +25,48 @@ component StatBlock {
             overflow: elide;
         }
         Label { text: root.stat.sub; style: Theme.caption; color: Theme.text-2; overflow: elide; }
+    }
+}
+
+/// 头部右侧：「回到今天」+ 日期导航 + 日 / 周 / 月（与屏幕使用页一致）。
+component WebHeaderControls {
+    HorizontalLayout {
+        spacing: Theme.space-12;
+        alignment: end;
+
+        if !WebData.is-current: Button {
+            kind: ButtonKind.text;
+            text: "回到今天";
+            clicked => { WebData.go-today(); }
+        }
+
+        HorizontalLayout {
+            spacing: Theme.space-4;
+            IconButton {
+                icon: Icons.chevron-left;
+                tooltip: WebData.mode == 0 ? "前一天" : WebData.mode == 1 ? "上一周" : "上个月";
+                clicked => { WebData.prev(); }
+            }
+            Label {
+                min-width: 176px;
+                text: WebData.range-label;
+                style: Theme.body-strong;
+                horizontal-alignment: center;
+            }
+            IconButton {
+                icon: Icons.chevron-right;
+                enabled: WebData.can-next;
+                tooltip: WebData.mode == 0 ? "后一天" : WebData.mode == 1 ? "下一周" : "下个月";
+                clicked => { WebData.next(); }
+            }
+        }
+
+        SegmentedControl {
+            items: ["日", "周", "月"];
+            segment-width: 56px;
+            current-index <=> WebData.mode;
+            changed(i) => { WebData.select-mode(i); }
+        }
     }
 }
 
@@ -91,6 +134,27 @@ component WebSiteLine {
     HorizontalLayout {
         spacing: Theme.space-12;
         cross-axis-alignment: center;
+        if root.site.icon.width > 0: Image {
+            width: 26px;
+            height: 26px;
+            source: root.site.icon;
+            image-fit: contain;
+        }
+        if root.site.icon.width <= 0: Rectangle {
+            width: 26px;
+            height: 26px;
+            border-radius: 7px;
+            background: Theme.data-color(root.site.color-index);
+            Label {
+                width: 100%;
+                height: 100%;
+                text: root.site.initial;
+                color: Theme.white;
+                font-weight: Theme.weight-semibold;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
         Label {
             width: Layout.compact ? 132px : 208px;
             text: root.site.domain;
@@ -198,7 +262,7 @@ component WebBars {
 component WebTrendCard inherits Card {
     in property <float> grow;
 
-    title: WebData.period == 0 ? "时段分布" : "每天";
+    title: WebData.mode == 0 ? "时段分布" : "每天";
     flat: true;
     spacing: Theme.space-8;
     horizontal-stretch: 2;
@@ -222,6 +286,27 @@ component WebPageLine {
     HorizontalLayout {
         spacing: Theme.space-12;
         cross-axis-alignment: center;
+        if root.page.icon.width > 0: Image {
+            width: 22px;
+            height: 22px;
+            source: root.page.icon;
+            image-fit: contain;
+        }
+        if root.page.icon.width <= 0: Rectangle {
+            width: 22px;
+            height: 22px;
+            border-radius: 6px;
+            background: Theme.data-color(root.page.color-index);
+            Label {
+                width: 100%;
+                height: 100%;
+                text: root.page.initial;
+                color: Theme.white;
+                font-weight: Theme.weight-semibold;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
         VerticalLayout {
             horizontal-stretch: 1;
             spacing: 0;
@@ -289,14 +374,7 @@ export component WebPage {
     ScrollView {
         PageHeader {
             title: "网站";
-            subtitle: WebData.range-label;
-
-            SegmentedControl {
-                items: ["今天", "本周", "本月"];
-                segment-width: 56px;
-                current-index <=> WebData.period;
-                changed(i) => { WebData.select-period(i); }
-            }
+            WebHeaderControls { }
         }
 
         if !WebData.loading && !WebData.enabled: Callout {

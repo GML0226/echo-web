@@ -109,6 +109,14 @@ CREATE TABLE web_span (
 CREATE INDEX idx_web_span_start ON web_span(start_ts);
 CREATE INDEX idx_web_span_domain ON web_span(domain);
 "#,
+    // v4：网站图标（Echo Web Time 从浏览器取到的 favicon，按主域名缓存）
+    r#"
+CREATE TABLE web_icon (
+  domain     TEXT PRIMARY KEY,
+  png        BLOB NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+"#,
 ];
 
 #[derive(Debug)]
@@ -483,6 +491,39 @@ impl Db {
         }
         tx.commit()?;
         Ok(inserted)
+    }
+
+    /// 写入 / 替换网站图标（按主域名）。
+    pub fn upsert_web_icons(
+        &mut self,
+        icons: &[(String, Vec<u8>)],
+        updated_at: i64,
+    ) -> Result<usize> {
+        if icons.is_empty() {
+            return Ok(0);
+        }
+        let tx = self.conn.transaction()?;
+        let mut written = 0usize;
+        {
+            let mut stmt = tx.prepare_cached(
+                "INSERT INTO web_icon(domain, png, updated_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(domain) DO UPDATE SET png = excluded.png, updated_at = excluded.updated_at",
+            )?;
+            for (domain, png) in icons {
+                written += stmt.execute(params![domain, png, updated_at])?;
+            }
+        }
+        tx.commit()?;
+        Ok(written)
+    }
+
+    /// 读出全部网站图标（主域名 → PNG）。
+    pub fn web_icons(&self) -> Result<Vec<(String, Vec<u8>)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT domain, png FROM web_icon ORDER BY domain")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     // ------------------------------------------------------------ 仪式

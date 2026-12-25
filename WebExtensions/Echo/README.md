@@ -21,6 +21,7 @@ Echo 自有的浏览器网页时间统计扩展，把「你正在浏览的网页
 - **可靠投递**：每条记录先写入待发队列并持久化到 `storage.local`，再发送；收到 `ack` 后按 `eventId` 移除；断线/每 15 秒批量重发（每批最多 50 条，服务端按 `eventId` 去重）。待发上限 2000 条，超限丢最旧。
 - **重启可恢复**：service worker 重启或浏览器重开后，从 `storage.local` 恢复 `clientId`、设置与待发队列并自动重连。
 - **未授权保护**：服务端返回 `error: unauthorized` 时停止重连并暂停，直到用户在 popup 保存新设置后才重连，不无限打扰。
+- **网站图标**：Chrome/Edge 用 `favicon` 权限通过浏览器 `_favicon` 接口取当前页 32px 图标，每个主域名只上报一次（持久化，最多 500 个）；Firefox 没有该接口，Echo 显示首字母占位。
 - **Privacy by design**：发送前只保留 `scheme://host[:port]/path`，去掉 userinfo、query、`#` 片段；只统计 `http/https`；标题去首尾空白并截断到 300 字符。
 
 ---
@@ -145,6 +146,10 @@ popup 遵循 MV3 CSP：**不含内联脚本、不含内联事件**，全部逻�
 4. events（批量重发/补发，一次最多 50 条 page）
    ```json
    {"type":"events","events":[ {page 对象}, ... ]}
+   ```
+5. icons（网站图标，每个主域名一次；可选）
+   ```json
+   {"type":"icons","icons":[{"domain":"example.com","png":"<base64 PNG>"}]}
    ```
 
 `startTs` 为 Unix **秒**，`duration` 为正整数**秒**；`url` 为清洗后的地址；`title` 已去首尾空白并截断到 300 字符。

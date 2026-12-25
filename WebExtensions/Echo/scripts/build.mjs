@@ -26,7 +26,11 @@ const POPUP_FILES = ["popup.html", "popup.css", "popup.js"];
 const ICON_SIZES = [16, 32, 48, 128];
 const EXPECTED_NAME = "Echo Web Time";
 const EXPECTED_VERSION = "1.0.0";
-const EXPECTED_PERMISSIONS = ["tabs", "storage", "idle"];
+// Chrome/Edge 用 favicon 权限读取浏览器缓存的网站图标；Firefox 没有该接口。
+const EXPECTED_PERMISSIONS = {
+  chrome: ["tabs", "storage", "idle", "favicon"],
+  firefox: ["tabs", "storage", "idle"],
+};
 const FIREFOX_BACKGROUND_SCRIPTS = ["shared/protocol.js", "shared/tracker.js", "shared/ext-api.js", "background.js"];
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -136,9 +140,10 @@ function validateCommonManifest(target, manifest) {
   check(manifest.name === EXPECTED_NAME, `${target}/manifest.json name 应为 "${EXPECTED_NAME}"`);
   check(manifest.version === EXPECTED_VERSION, `${target}/manifest.json version 应为 "${EXPECTED_VERSION}"`);
   check(typeof manifest.description === "string" && manifest.description.trim().length > 0, `${target}/manifest.json 缺少 description`);
+  const expectedPermissions = EXPECTED_PERMISSIONS[target];
   check(
-    sameStringSet(manifest.permissions, EXPECTED_PERMISSIONS),
-    `${target}/manifest.json permissions 应恰为 ${JSON.stringify(EXPECTED_PERMISSIONS)}`
+    sameStringSet(manifest.permissions, expectedPermissions),
+    `${target}/manifest.json permissions 应恰为 ${JSON.stringify(expectedPermissions)}`
   );
   check(
     !manifest.host_permissions && !manifest.optional_permissions && !manifest.content_scripts,

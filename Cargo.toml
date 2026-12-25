@@ -78,6 +78,8 @@ time = { version = "0.3.55", features = ["local-offset", "formatting", "macros"]
 url = "2.5.9"
 # 网站统计的本机 WebSocket 服务端（仅 daemon 使用，阻塞式、无 TLS）
 tungstenite = "0.30.0"
+# 网站图标：扩展以 base64 上报 PNG，daemon 解码后缓存
+base64 = "0.23.1"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "warn"

@@ -20,6 +20,7 @@ windows-sys = { workspace = true, features = ["Win32_Storage_Packaging_Appx"] }
 windows = { workspace = true, features = ["Win32_System_WinRT", "Media_Control"] }
 tungstenite.workspace = true
 serde_json.workspace = true
+base64.workspace = true
 
 [build-dependencies]
 # 把 exe 图标、托盘图标和版本信息编译进资源（调用 Windows SDK 的 rc.exe）

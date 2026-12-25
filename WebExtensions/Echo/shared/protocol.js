@@ -121,6 +121,37 @@
     }
   }
 
+  // 常见二级公共后缀：命中时主域名取三段（example.com.cn），否则取两段。
+  const MULTI_PART_SUFFIXES = [
+    "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn", "ac.cn",
+    "com.hk", "com.tw", "co.uk", "org.uk", "co.jp", "ne.jp", "or.jp",
+    "com.au", "net.au", "co.nz", "com.sg", "com.my", "co.kr",
+    "com.br", "com.mx", "co.in", "com.ru", "com.tr", "com.sa",
+    "com.ae", "co.za", "com.ar", "com.co", "com.pe", "com.ve",
+    "com.ua", "com.pl", "co.il", "com.es", "com.fr", "com.de",
+  ];
+
+  /**
+   * 页面所属的主域名，用于把同一站点的子域名合并统计：
+   * cn.bing.com → bing.com、bbs.nga.cn → nga.cn、www.example.com.cn → example.com.cn。
+   * 不是完整的 Public Suffix List，只覆盖常见后缀；IP 原样返回。
+   */
+  function mainDomain(rawHost) {
+    if (typeof rawHost !== "string") return "";
+    let host = rawHost.trim().toLowerCase().replace(/\.+$/, "");
+    if (!host) return "";
+    host = host.replace(/:\d+$/, "");
+    if (host.indexOf(":") >= 0) return host; // IPv6
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return host;
+    const labels = host.split(".").filter(Boolean);
+    if (labels.length <= 2) return labels.join(".");
+    const lastTwo = labels.slice(-2).join(".");
+    if (MULTI_PART_SUFFIXES.indexOf(lastTwo) >= 0 && labels.length >= 3) {
+      return labels.slice(-3).join(".");
+    }
+    return lastTwo;
+  }
+
   /** Trim the title and truncate to 300 Unicode code points. */
   function normalizeTitle(rawTitle) {
     if (typeof rawTitle !== "string") return "";
@@ -228,6 +259,7 @@
     buildWebSocketUrl,
     cleanUrl,
     displayHost,
+    mainDomain,
     normalizeTitle,
     createHello,
     createPing,

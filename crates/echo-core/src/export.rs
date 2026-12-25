@@ -26,6 +26,7 @@ pub const DATA_TABLES: &[&str] = &[
     "ritual_log",
     "notification_log",
     "web_span",
+    "web_icon",
 ];
 
 /// 删除全部数据时保留的 meta 键。

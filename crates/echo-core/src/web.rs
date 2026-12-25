@@ -23,6 +23,45 @@ pub const MAX_URL_LEN: usize = 2048;
 pub const MAX_TITLE_CHARS: usize = 300;
 pub const MAX_EVENT_ID_CHARS: usize = 128;
 pub const MAX_BROWSER_CHARS: usize = 32;
+pub const MAX_ICON_BASE64_CHARS: usize = 96 * 1024;
+
+/// 常见二级公共后缀：命中时主域名取三段（`example.com.cn`），否则取两段（`example.com`）。
+const MULTI_PART_SUFFIXES: &[&str] = &[
+    "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn", "ac.cn",
+    "com.hk", "com.tw", "co.uk", "org.uk", "co.jp", "ne.jp", "or.jp",
+    "com.au", "net.au", "co.nz", "com.sg", "com.my", "co.kr",
+    "com.br", "com.mx", "co.in", "com.ru", "com.tr", "com.sa",
+    "com.ae", "co.za", "com.ar", "com.co", "com.pe", "com.ve",
+    "com.ua", "com.pl", "co.il", "com.es", "com.fr", "com.de",
+];
+
+/// 页面所属的「主域名」：同一主域名下的子域名合并统计。
+///
+/// 按常见二级后缀做保守处理（不是完整 Public Suffix List）：`cn.bing.com` → `bing.com`，
+/// `bbs.nga.cn` → `nga.cn`，`www.example.com.cn` → `example.com.cn`；IP 原样返回。
+pub fn registrable_domain(host: &str) -> String {
+    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty() {
+        return host;
+    }
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        return host;
+    }
+    let labels: Vec<&str> = host.split('.').filter(|label| !label.is_empty()).collect();
+    if labels.len() <= 2 {
+        return labels.join(".");
+    }
+    let last_two = format!(
+        "{}.{}",
+        labels[labels.len() - 2],
+        labels[labels.len() - 1]
+    );
+    if labels.len() >= 3 && MULTI_PART_SUFFIXES.contains(&last_two.as_str()) {
+        format!("{}.{}", labels[labels.len() - 3], last_two)
+    } else {
+        last_two
+    }
+}
 
 /// 已清洗、可落库的网页片段。`end_ts = start_ts + duration`。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +89,13 @@ pub struct WebEventDraft {
     pub source: String,
 }
 
+/// 扩展上报的网站图标（PNG 的 base64），按主域名去重。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebIconDraft {
+    pub domain: String,
+    pub png_base64: String,
+}
+
 /// Echo Web Time 的新协议消息；同时兼容 Tai Sentry 的旧格式。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WebClientMessage {
@@ -61,6 +107,7 @@ pub enum WebClientMessage {
     },
     Ping,
     Events(Vec<WebEventDraft>),
+    Icons(Vec<WebIconDraft>),
     Unknown,
 }
 
@@ -149,6 +196,30 @@ pub fn parse_client_message(text: &str) -> WebClientMessage {
                 .filter_map(|v| v.as_object().and_then(parse_page))
                 .collect();
             WebClientMessage::Events(events)
+        }
+        "icons" => {
+            let Some(list) = obj.get("icons").and_then(Value::as_array) else {
+                return WebClientMessage::Unknown;
+            };
+            let icons = list
+                .iter()
+                .filter_map(|value| {
+                    let icon = value.as_object()?;
+                    let domain = registrable_domain(&string_field(icon, "domain"));
+                    let png = string_field(icon, "png");
+                    if domain.is_empty()
+                        || png.is_empty()
+                        || png.len() > MAX_ICON_BASE64_CHARS
+                    {
+                        return None;
+                    }
+                    Some(WebIconDraft {
+                        domain,
+                        png_base64: png,
+                    })
+                })
+                .collect::<Vec<_>>();
+            WebClientMessage::Icons(icons)
         }
         "" if obj.contains_key("Url") || obj.contains_key("ActiveTime") => parse_legacy(obj)
             .map_or(WebClientMessage::Unknown, |d| {
@@ -397,10 +468,12 @@ pub fn summary(
             total_secs += secs;
             event_count += 1;
 
-            let site = sites.entry(domain.clone()).or_insert_with(|| SiteAcc {
+            let site = sites
+                .entry(registrable_domain(&domain))
+                .or_insert_with(|| SiteAcc {
                 secs: 0,
                 pages: HashSet::new(),
-            });
+                });
             site.secs += secs;
             site.pages.insert(url.clone());
 
@@ -529,6 +602,31 @@ mod tests {
         assert_eq!(parse_client_message("ping"), WebClientMessage::Ping);
         assert_eq!(parse_client_message(r#"{"type":"ping"}"#), WebClientMessage::Ping);
         assert_eq!(parse_client_message("not json"), WebClientMessage::Unknown);
+    }
+
+    #[test]
+    fn groups_subdomains_under_registrable_domain() {
+        assert_eq!(registrable_domain("cn.bing.com"), "bing.com");
+        assert_eq!(registrable_domain("mail.google.com"), "google.com");
+        assert_eq!(registrable_domain("bbs.nga.cn"), "nga.cn");
+        assert_eq!(registrable_domain("www.example.com.cn"), "example.com.cn");
+        assert_eq!(registrable_domain("a.b.example.co.uk"), "example.co.uk");
+        assert_eq!(registrable_domain("example.com"), "example.com");
+        assert_eq!(registrable_domain("localhost"), "localhost");
+        assert_eq!(registrable_domain("127.0.0.1"), "127.0.0.1");
+    }
+
+    #[test]
+    fn parses_icon_messages_and_normalizes_domain() {
+        let parsed = parse_client_message(
+            r#"{"type":"icons","icons":[{"domain":"mail.google.com","png":"iVBORw0KGgo="},{"domain":"","png":"x"}]}"#,
+        );
+        let WebClientMessage::Icons(icons) = parsed else {
+            panic!("expected icons");
+        };
+        assert_eq!(icons.len(), 1);
+        assert_eq!(icons[0].domain, "google.com");
+        assert_eq!(icons[0].png_base64, "iVBORw0KGgo=");
     }
 
     #[test]
