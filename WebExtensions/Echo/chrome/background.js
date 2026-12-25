@@ -256,6 +256,33 @@ async function maybeSendIcon(pageUrl) {
   }
 }
 
+/**
+ * 连上后扫描一次已打开的标签页，把常见站点的图标补上（只发没发过的主域名）。
+ * 这样以前的记录不用重新打开每个网站也能看到图标。
+ */
+async function sendIconsForOpenTabs() {
+  if (browserName === "Firefox" || !isSocketReady()) return;
+  const tabsApi = typeof chrome !== "undefined" ? chrome.tabs : null;
+  if (!tabsApi || typeof tabsApi.query !== "function") return;
+  const tabs = await new Promise((resolve) => {
+    try {
+      tabsApi.query({}, (list) => resolve(Array.isArray(list) ? list : []));
+    } catch (_) {
+      resolve([]);
+    }
+  });
+  const seen = new Set();
+  for (const tab of tabs) {
+    const url = tab && typeof tab.url === "string" ? tab.url : "";
+    if (!url || !/^https?:/i.test(url)) continue;
+    const domain = Protocol.mainDomain(Protocol.displayHost(url));
+    if (!domain || seen.has(domain) || sentIcons.has(domain)) continue;
+    seen.add(domain);
+    await maybeSendIcon(url);
+    if (!isSocketReady()) break;
+  }
+}
+
 // ------------------------------------------------------------- transport
 
 function isSocketReady() {
@@ -429,6 +456,7 @@ function onSocketOpen(sock, seq) {
   startPing(sock, seq);
   // hello is sent first; WebSocket preserves order, so these batches follow.
   flushPending().catch((err) => logWarn("补发待发送记录失败", err));
+  sendIconsForOpenTabs().catch(() => {});
   if (!tracker.isPaused()) checkNow();
 }
 
