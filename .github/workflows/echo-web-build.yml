@@ -54,7 +54,28 @@ jobs:
 
       - name: 构建 Echo 并生成安装包
         shell: pwsh
-        run: ./scripts/package.ps1
+        run: |
+          $ErrorActionPreference = 'Continue'
+          pwsh -NoProfile -File ./scripts/package.ps1 *>&1 | Tee-Object -FilePath build.log
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            "## 构建失败（package.ps1 退出码 $code）" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            '```text' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            Get-Content build.log -Tail 250 | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            $errors = Get-Content build.log | Where-Object { $_ -match 'error(\[E\d+\])?:|error TS|Slint 编译失败|错误：' } | Select-Object -First 20
+            foreach ($line in $errors) {
+              $msg = ($line -replace '%', '%25' -replace "`r", '').Trim()
+              if ($msg.Length -gt 900) { $msg = $msg.Substring(0, 900) }
+              Write-Output "::error title=构建错误::$msg"
+            }
+            if (-not $errors) {
+              $tail = (Get-Content build.log -Tail 8) -join ' | '
+              $tail = ($tail -replace '%', '%25').Trim()
+              Write-Output "::error title=构建失败（无匹配错误行）::$tail"
+            }
+          }
+          exit $code
 
       - name: 打包 Echo Web Time 扩展
         shell: pwsh
