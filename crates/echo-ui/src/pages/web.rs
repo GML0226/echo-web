@@ -193,7 +193,7 @@ impl WebState {
         let t = today(&self.ctx);
         let d = ui.global::<WebData>();
         d.set_mode(p.mode.index());
-        d.set_period_label(p.label(t).into());
+        d.set_range_label(p.label(t).into());
         d.set_is_current(p.contains(t));
         d.set_can_next(p.next().first <= t);
     }
