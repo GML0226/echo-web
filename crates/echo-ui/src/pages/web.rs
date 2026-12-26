@@ -29,7 +29,7 @@ use crate::clock::now_unix;
 use crate::ipc_client::{DEFAULT_TIMEOUT, request};
 use crate::{AppWindow, Page, Router, WebBar, WebData, WebPageRow, WebSiteRow, WebStat};
 
-const SITE_STEP: usize = 12;
+const SITE_STEP: usize = 8;
 const PAGE_STEP: usize = 10;
 const STATUS_INTERVAL: Duration = Duration::from_secs(5);
 

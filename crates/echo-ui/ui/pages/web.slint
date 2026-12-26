@@ -15,6 +15,7 @@ export { WebData, WebSiteRow, WebPageRow, WebBar, WebStat }
 
 component StatBlock {
     in property <WebStat> stat;
+    in property <bool> is-domain;
 
     VerticalLayout {
         alignment: center;
@@ -22,7 +23,7 @@ component StatBlock {
         Label { text: root.stat.label; style: Theme.caption; color: Theme.text-2; }
         Label {
             text: root.stat.value;
-            style: Layout.compact ? Theme.heading : Theme.title;
+            style: root.is-domain || Layout.compact ? Theme.heading : Theme.title;
             font-weight: Theme.weight-semibold;
             overflow: elide;
         }
@@ -175,6 +176,7 @@ component SummaryBlock inherits Card {
         VDivider { }
         StatBlock {
             stat: WebData.stat-a;
+            is-domain: true;
             width: Layout.compact ? 130px : 190px;
         }
         VDivider { }
@@ -514,11 +516,12 @@ export component WebPage {
 
         if root.ready && Layout.compact: VerticalLayout {
             spacing: Theme.space-24;
-            WebSitesCard { grow: root.grow; }
             WebTrendCard { grow: root.grow; }
+            WebSitesCard { grow: root.grow; }
         }
         if root.ready && !Layout.compact: HorizontalLayout {
             spacing: Theme.space-32;
+            cross-axis-alignment: start;
             WebSitesCard { grow: root.grow; }
             WebTrendCard { grow: root.grow; }
         }
