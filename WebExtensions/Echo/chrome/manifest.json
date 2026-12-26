@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
   "name": "Echo Web Time",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "只统计焦点浏览器窗口的活动标签页停留时间，并把清洗后的记录发送到本机 Echo。",
   "minimum_chrome_version": "116",
-  "permissions": ["tabs", "storage", "idle", "favicon"],
+  "permissions": ["tabs", "storage", "idle", "favicon", "alarms"],
   "background": {
     "service_worker": "background.js"
   },

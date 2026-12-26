@@ -25,10 +25,10 @@ const SHARED_FILES = ["protocol.js", "tracker.js", "ext-api.js"];
 const POPUP_FILES = ["popup.html", "popup.css", "popup.js"];
 const ICON_SIZES = [16, 32, 48, 128];
 const EXPECTED_NAME = "Echo Web Time";
-const EXPECTED_VERSION = "1.0.0";
+const EXPECTED_VERSION = "1.0.1";
 // Chrome/Edge 用 favicon 权限读取浏览器缓存的网站图标；Firefox 没有该接口。
 const EXPECTED_PERMISSIONS = {
-  chrome: ["tabs", "storage", "idle", "favicon"],
+  chrome: ["tabs", "storage", "idle", "favicon", "alarms"],
   firefox: ["tabs", "storage", "idle"],
 };
 const FIREFOX_BACKGROUND_SCRIPTS = ["shared/protocol.js", "shared/tracker.js", "shared/ext-api.js", "background.js"];

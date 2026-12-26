@@ -12,16 +12,16 @@ Echo 自有的浏览器网页时间统计扩展，把「你正在浏览的网页
 
 ## 功能
 
-- **只统计焦点标签页**：每 1 秒检查一次 `windows.getLastFocused` + 该窗口的 active tab；浏览器失焦、或无活动标签页即停止计时。
+- **只统计焦点标签页**：焦点、活动标签页和页面变化时立即检查。只在统计网页时每 15 秒复核一次，用于按分钟结算和识别休眠。失焦或暂停时停止定期查询。
 - **切换即结算**：切标签页 / 窗口失焦 / 跳到非 http(s) 页面时，立即结算当前页；`duration = floor((now - start) / 1000)`，只有 `> 0` 才产生记录。
 - **停留也分片**：同一页面一直停留时，每 60 秒结算一片并立刻续接下一片，下一片起点 = 上一片起点 + `duration × 1000`，不丢秒。
 - **同页改标题不重置**：页面身份按**原始 URL**比较；同一页面标题变了只更新标题，计时继续。
 - **防休眠误计**：若距上次检查超过 20 秒（`STALL_MS`），先把当前页结算到上次检查时刻，丢弃休眠区间，再按新状态处理。
 - **三种暂停**：服务端暂停（`sleep` / `hello_ack state=sleep` / `error`）、离开电脑（5 分钟无输入）、断线离线暂停（连续 5 次重连失败）。任一条件满足即暂停并结算；全部解除后立即重新检查标签页。
-- **可靠投递**：每条记录先写入待发队列并持久化到 `storage.local`，再发送；收到 `ack` 后按 `eventId` 移除；断线/每 15 秒批量重发（每批最多 50 条，服务端按 `eventId` 去重）。待发上限 2000 条，超限丢最旧。
+- **可靠投递**：每条记录先写入待发队列并持久化到 `storage.local`，再发送。收到 `ack` 后按 `eventId` 移除；重连后和每 20 秒心跳时重发未确认的记录（每批最多 50 条）。待发上限 2000 条，超限丢最旧。
 - **重启可恢复**：service worker 重启或浏览器重开后，从 `storage.local` 恢复 `clientId`、设置与待发队列并自动重连。
 - **未授权保护**：服务端返回 `error: unauthorized` 时停止重连并暂停，直到用户在 popup 保存新设置后才重连，不无限打扰。
-- **网站图标**：Chrome/Edge 用 `favicon` 权限通过浏览器 `_favicon` 接口取当前页 32px 图标，每个主域名只上报一次（持久化，最多 500 个）；Firefox 没有该接口，Echo 显示首字母占位。
+- **网站图标**：Chrome/Edge 从浏览器缓存读取 32px 图标，按主域名去重，最多记住 500 个域名。后台启动并握手成功后，最多从已打开的标签页补发 16 个域名的图标。Firefox 使用首字母占位。
 - **Privacy by design**：发送前只保留 `scheme://host[:port]/path`，去掉 userinfo、query、`#` 片段；只统计 `http/https`；标题去首尾空白并截断到 300 字符。
 
 ---
@@ -32,10 +32,10 @@ Echo 自有的浏览器网页时间统计扩展，把「你正在浏览的网页
 
 | Tai 的做法 | 本扩展对应实现 |
 | --- | --- |
-| 只统计焦点浏览器窗口的活动标签页 | `chrome.windows.getLastFocused` + `tabs.query({active:true})`，每 1s 轮询并监听 `tabs.onActivated` / `tabs.onUpdated` / `windows.onFocusChanged` 立即检查 |
+| 只统计焦点浏览器窗口的活动标签页 | `tabs.onActivated` / `tabs.onUpdated` / `windows.onFocusChanged` 触发检查，计时期间每 15 秒复核焦点窗口和活动标签 |
 | 切换标签/页面即结算 | `shared/tracker.js` 状态机：切换原始 URL 或失焦时 `settleAt()` |
 | 同一页面持续停留时按分钟切分 | 每 60s `rolloverAt()`，下一片接上一片，不丢秒 |
-| 断线重连并补发 | 待发队列持久化 + 重连后分批补发 + 每 15s 重发 + 服务端按 `eventId` 去重 |
+| 断线重连并补发 | 待发队列持久化，重连后和心跳时分批补发，服务端按 `eventId` 去重 |
 | 处理服务端 sleep / wake | 解析纯文本 `"sleep"` / `"wake"` 与 `{"type":"sleep"}` / `{"type":"wake"}` / `hello_ack.state` |
 | WebSocket 分片协议（60 秒片段） | `{type:"page", eventId, url, title, startTs, duration}`，文字帧 JSON |
 | 空输入的纯视频页会因空闲而暂停（侧路方案已知限制） | 保留该行为，并在下方「已知限制」说明 |
@@ -133,9 +133,9 @@ popup 遵循 MV3 CSP：**不含内联脚本、不含内联事件**，全部逻�
 
 1. hello（连上后立即发送）
    ```json
-   {"type":"hello","protocol":1,"version":"1.0.0","clientId":"<uuid>","browser":"Chrome|Edge|Firefox","token":"<可选，未配置时为空串>"}
+   {"type":"hello","protocol":1,"version":"1.0.1","clientId":"<uuid>","browser":"Chrome|Edge|Firefox","token":"<可选，未配置时为空串>"}
    ```
-2. ping（每 10 秒一次；服务端不回 pong 也不断线）
+2. ping（每 20 秒一次；服务端不回 pong 也不断线）
    ```json
    {"type":"ping","ts":1700000000000}
    ```
@@ -162,7 +162,7 @@ popup 遵循 MV3 CSP：**不含内联脚本、不含内联事件**，全部逻�
 - 纯文本 `"sleep"` / `"wake"`（Tai Sentry 兼容），也兼容 `{"type":"sleep"}` / `{"type":"wake"}`
 - `{"type":"error","code":"unauthorized"}`：停止重连并暂停，保存新设置后再重连
 
-**重发与去重**：断线重连后立即分批补发待发队列；连接正常时每 15 秒对未确认事件重发一次；服务端按 `eventId` 去重。
+**重发与去重**：断线重连后立即补发待发队列，每次心跳重发未确认事件。服务端按 `eventId` 去重。
 
 ---
 
@@ -182,7 +182,7 @@ popup 遵循 MV3 CSP：**不含内联脚本、不含内联事件**，全部逻�
 - **无输入的纯视频页会被空闲暂停**：`idlePause` 开启时，长时间不碰键鼠的纯视频/挂机网页会在 5 分钟后被判定为离开电脑而暂停。这是旁路/扩展方案相对原生方案的已知限制；如果不需要该行为，可在 popup 关闭「离开电脑自动暂停」。
 - **私有窗口默认不运行**：浏览器默认不允许扩展在无痕/隐私窗口运行，本扩展未申请相关开关，私有窗口内不计时。
 - **内部页面不统计**：`chrome://`、`edge://`、`about:`、`file://`、扩展页等非 http/https 页面直接忽略。
-- **MV3 service worker 可被回收**：后台在 `storage.local` 持久化 `clientId`/设置/待发队列，被回收后可恢复；但 goroutine 级的 1 秒轮询依赖 10 秒 ping 与事件监听维持唤醒，极长静默后首次检查可能有轻微延迟。
+- **MV3 service worker 可被回收**：连接断开后先尝试快速重连，连续失败后改为大约每分钟重试一次。Chrome/Edge 的 `alarms` 权限用于唤醒被回收的后台并重连。
 - **同一浏览器的多个标签页无法精确区分「真正在看」的那一个**——只能以浏览器报告的 active tab 为准。
 
 ---

@@ -161,6 +161,7 @@ async function startHarness(options = {}) {
     tabActivated: [],
     tabUpdated: [],
     windowFocus: [],
+    alarm: [],
     idle: [],
     storage: [],
   };
@@ -171,6 +172,9 @@ async function startHarness(options = {}) {
       : { ...(options.activeTab ?? { id: 11, url: "https://example.com/read?token=abc#part", title: "  Example Article  " }) };
   let idleState = options.idleState ?? "active";
   const actionCalls = [];
+  const queryCounts = { windows: 0, activeTabs: 0, allTabs: 0 };
+  const alarmTimers = new Map();
+  const iconRequests = [];
 
   const storageLocal = {
     get(keys, callback) {
@@ -200,7 +204,8 @@ async function startHarness(options = {}) {
   const runtime = {
     lastError: undefined,
     onMessage: makeEvent(listeners.message),
-    getManifest: () => ({ version: "1.0.0" }),
+    getManifest: () => ({ version: "1.0.1" }),
+    getURL: (pathname) => "chrome-extension://echo" + pathname,
   };
 
   const idle = {
@@ -220,8 +225,13 @@ async function startHarness(options = {}) {
     onUpdated: makeEvent(listeners.tabUpdated),
     query(query, callback) {
       queueMicrotask(() => {
-        if (query && query.active && query.windowId === 1 && activeTab) callback([{ ...activeTab, active: true }]);
-        else callback([]);
+        if (query?.active) {
+          queryCounts.activeTabs += 1;
+          callback(query.windowId === 1 && activeTab ? [{ ...activeTab, active: true }] : []);
+        } else {
+          queryCounts.allTabs += 1;
+          callback(options.openTabs ?? []);
+        }
       });
     },
   };
@@ -229,6 +239,7 @@ async function startHarness(options = {}) {
   const windows = {
     onFocusChanged: makeEvent(listeners.windowFocus),
     getLastFocused(query, callback) {
+      queryCounts.windows += 1;
       queueMicrotask(() => callback({ id: 1, focused: windowFocused, type: "normal" }));
     },
   };
@@ -255,6 +266,20 @@ async function startHarness(options = {}) {
     tabs,
     idle,
     action,
+    alarms: {
+      onAlarm: makeEvent(listeners.alarm),
+      create(name, { delayInMinutes }) {
+        clock.clearTimeout(alarmTimers.get(name));
+        alarmTimers.set(name, clock.setTimeout(() => {
+          alarmTimers.delete(name);
+          for (const listener of listeners.alarm) listener({ name });
+        }, delayInMinutes * 60_000));
+      },
+      clear(name, callback) {
+        clock.clearTimeout(alarmTimers.get(name));
+        queueMicrotask(() => callback(alarmTimers.delete(name)));
+      },
+    },
   };
 
   const sandbox = {
@@ -268,6 +293,11 @@ async function startHarness(options = {}) {
     Date: { now: () => clock.now },
     crypto: webcrypto,
     URL,
+    btoa,
+    async fetch(url) {
+      iconRequests.push(url);
+      return { ok: true, arrayBuffer: async () => Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10).buffer };
+    },
     navigator: { userAgent: options.userAgent ?? CHROME_UA },
   };
   const context = vm.createContext(sandbox);
@@ -311,6 +341,8 @@ async function startHarness(options = {}) {
     listeners,
     chrome,
     actionCalls,
+    queryCounts,
+    iconRequests,
     websockets: FakeWebSocket.instances,
     get activeTab() {
       return activeTab;
@@ -365,7 +397,7 @@ async function startHarness(options = {}) {
     },
   };
 
-  assert.equal(FakeWebSocket.instances.length, 1, "boot should open exactly one WebSocket");
+  assert.equal(FakeWebSocket.instances.length, options.expectedSockets ?? 1);
   return harness;
 }
 
@@ -398,7 +430,7 @@ test("启动握手：持久化 clientId，发送 hello，按 60 秒分片发送 
   assert.deepEqual(ws.frames()[0], {
     type: "hello",
     protocol: 1,
-    version: "1.0.0",
+    version: "1.0.1",
     clientId,
     browser: "Edge",
     token: "",
@@ -417,7 +449,7 @@ test("启动握手：持久化 clientId，发送 hello，按 60 秒分片发送 
   await h.advance(10_000);
   assert.equal(pageFrames(ws).length, 0);
 
-  // Title change without URL change must not reset timing; checks every 10s.
+  // Title change without URL change must not reset timing.
   h.setActiveTab({ id: 11, url: "https://example.com/read?token=abc#part", title: "  新标题  " });
   h.fire("tabUpdated", 11, { title: "  新标题  " }, { id: 11, active: true });
   await h.flush();
@@ -523,6 +555,67 @@ test("焦点窗口与活动标签：失焦立即结算并停止，重新聚焦�
   assert.equal((await h.status()).current, null);
 });
 
+test("稳定页面每分钟只复核四次，失焦或暂停时不轮询浏览器", async () => {
+  const h = await startHarness();
+  await h.accept();
+  await h.serverSend({ type: "hello_ack", state: "active", tokenOk: true });
+  const initial = { ...h.queryCounts };
+  await h.advance(60_000);
+  assert.equal(h.queryCounts.windows - initial.windows, 4);
+  assert.equal(h.queryCounts.activeTabs - initial.activeTabs, 4);
+
+  h.setFocused(false);
+  h.fire("windowFocus", -1);
+  await h.flush();
+  const unfocused = { ...h.queryCounts };
+  h.fire("tabUpdated", 99, { title: "Other window" }, { active: true, windowId: 2 });
+  await h.advance(60_000);
+  assert.deepEqual(h.queryCounts, unfocused);
+
+  await h.serverSend("sleep");
+  h.setFocused(true);
+  h.fire("windowFocus", 1);
+  await h.advance(60_000);
+  assert.deepEqual(h.queryCounts, unfocused);
+  await h.serverSend("wake");
+  assert.equal((await h.status()).current.domain, "example.com");
+});
+
+test("Chrome 的重连闹钟可在 JS 定时器丢失后唤醒重试", async () => {
+  const h = await startHarness({ focused: false });
+  await h.reject();
+  for (const [id, timer] of h.clock.timers) {
+    if (timer.at === T0 + 10_000) h.clock.clearTimeout(id);
+  }
+  await h.advance(59_999);
+  assert.equal(h.websockets.length, 1);
+  await h.advance(1);
+  assert.equal(h.websockets.length, 2);
+  await h.accept(1);
+  assert.equal((await h.status()).connected, true);
+});
+
+test("打开的标签页只在握手成功后限量补图，重连时不重复扫描", async () => {
+  const openTabs = Array.from({ length: 30 }, (_, i) => ({
+    url: `https://site-${i}.test/`,
+    favIconUrl: `https://site-${i}.test/favicon.ico`,
+  }));
+  const h = await startHarness({ openTabs, activeTab: null });
+  await h.accept();
+  assert.equal(h.queryCounts.allTabs, 0);
+  await h.serverSend({ type: "hello_ack", state: "active", tokenOk: true });
+  assert.equal(h.queryCounts.allTabs, 1);
+  assert.equal(h.iconRequests.length, 16);
+  const frames = h.ws().frames().filter((frame) => frame.type === "icons");
+  assert.equal(frames.length, 1);
+  assert.equal(frames[0].icons.length, 16);
+  await h.serverClose();
+  await h.advance(10_000);
+  await h.accept(1);
+  await h.serverSend({ type: "hello_ack", state: "active", tokenOk: true }, 1);
+  assert.equal(h.queryCounts.allTabs, 1);
+});
+
 test("离线暂停：断线后重连连续失败 5 次（约 50 秒）才暂停并结算，onopen 清零并恢复", async () => {
   const h = await startHarness();
   await h.accept(0);
@@ -574,8 +667,10 @@ test("离线暂停：断线后重连连续失败 5 次（约 50 秒）才暂停�
   assert.equal(status.offlinePaused, true);
   assert.equal(h.store[KEYS.pending].length, 1, "no counting during offline pause");
 
-  // Next retry opens: failures reset, offlinePaused cleared, hello + pending flush.
-  await h.advance(10_000);
+  // After another minute the next retry opens and flushes pending.
+  await h.advance(59_999);
+  assert.equal(h.websockets.length, 7);
+  await h.advance(1);
   assert.equal(h.websockets.length, 8);
   await h.accept(7);
   status = await h.status();
@@ -593,11 +688,11 @@ test("离线暂停：断线后重连连续失败 5 次（约 50 秒）才暂停�
   await h.serverSend({ type: "ack", eventIds: [settled.eventId], discarded: false }, 7);
   assert.equal(h.store[KEYS.pending].length, 0);
 
-  // Counting resumes from the new slice start (open time +75s).
+  // Counting resumes from the new slice start (open time +125s).
   await h.advance(60_000);
   const resumed = pageFrames(ws8);
   assert.equal(resumed.length, 1);
-  assert.equal(resumed[0].startTs, Math.floor((T0 + 75_000) / 1000));
+  assert.equal(resumed[0].startTs, Math.floor((T0 + 125_000) / 1000));
   assert.equal(resumed[0].duration, 60);
 });
 
@@ -727,6 +822,20 @@ test("unauthorized：暂停并停止重连，保留 pending；保存新设置后
   assert.equal(ws2.frames()[1].events[0].eventId, h.store[KEYS.pending][0].eventId);
 });
 
+test("后台重启后保留未授权状态，保存设置即可恢复连接", async () => {
+  const store = {};
+  const first = await startHarness({ store });
+  await first.accept();
+  await first.serverSend({ type: "error", code: "unauthorized" });
+
+  const restarted = await startHarness({ store, expectedSockets: 0 });
+  assert.equal((await restarted.status()).state, "unauthorized");
+  await restarted.advance(120_000);
+  assert.equal(restarted.websockets.length, 0);
+  assert.equal((await restarted.saveSettings({ port: 19808, token: "new", idlePause: true })).ok, true);
+  assert.equal(restarted.websockets.length, 1);
+});
+
 test("空闲检测：idlePause=true 时 idle/locked 暂停、active 恢复；idlePause=false 时忽略", async () => {
   const h = await startHarness();
   await h.accept(0);
@@ -825,8 +934,8 @@ test("重启恢复：从 storage 恢复 clientId、settings、pending 并在重�
   await h1.serverSend({ type: "ack", eventIds: sentEvents.slice(0, 70).map((event) => event.eventId), discarded: false });
   assert.equal(h1.store[KEYS.pending].length, 50);
   assert.equal(h1.store[KEYS.pending][0].eventId, sentEvents[70].eventId);
-  // The 15s resend timer sends only the 50 unacked events again.
-  await h1.advance(15_000);
+  // The 20s heartbeat also resends only the 50 unacked events.
+  await h1.advance(20_000);
   const resent = ws1.frames().filter((frame) => frame.type === "events");
   assert.equal(resent.length, 4);
   assert.equal(resent[3].events.length, 50);

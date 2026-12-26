@@ -28,6 +28,8 @@ const STORAGE_KEYS = Object.freeze({
   pending: "echoWebTime.pending",
   clientId: "echoWebTime.clientId",
   icons: "echoWebTime.icons",
+  unauthorized: "echoWebTime.unauthorized",
+  settingsRevision: "echoWebTime.settingsRevision",
 });
 
 const MESSAGE = Object.freeze({
@@ -36,20 +38,23 @@ const MESSAGE = Object.freeze({
 });
 
 const TIMING = Object.freeze({
-  CHECK_MS: 1000,
-  PING_MS: 10000,
+  // Keep observations below the tracker's 20 s sleep-gap threshold.
+  CHECK_MS: 15000,
+  PING_MS: 20000,
   RECONNECT_MS: 10000,
-  RESEND_MS: 15000,
+  OFFLINE_RECONNECT_MS: 60000,
   MAX_FAILURES: 5,
   IDLE_SECONDS: 300,
 });
 
 const BADGE_COLOR = "#F27A3E";
 const WS_OPEN = 1;
+const RECONNECT_ALARM = "echo-web-time:reconnect";
 
 // ------------------------------------------------------------------ state
 
 let settings = Protocol.defaultSettings();
+let settingsRevision = "initial";
 let pending = [];
 let pendingWriteChain = Promise.resolve();
 let clientId = "";
@@ -57,6 +62,7 @@ let browserName = "Chrome";
 /** 已经上报过图标的主域名（持久化，最多 500 个）。 */
 let sentIcons = new Set();
 let iconWriteChain = Promise.resolve();
+let openTabIconsScanned = false;
 const tracker = Tracker.createTracker();
 
 let initialized = false;
@@ -74,12 +80,14 @@ let offlinePaused = false;
 let unauthorized = false;
 
 let reconnectTimer = null;
+let reconnectAlarmArmed = false;
 let pingTimer = null;
 let checkTimer = null;
-let resendTimer = null;
+let checkSliceStart = null;
 
 let checkInFlight = false;
 let checkAgain = false;
+let focusedWindowId;
 let lastBadgeText = null;
 
 // ---------------------------------------------------------------- helpers
@@ -194,6 +202,8 @@ function handleTrackerEvents(events) {
 // ------------------------------------------------------------- 网站图标
 
 const MAX_ICON_BYTES = 64 * 1024;
+const MAX_OPEN_TAB_ICONS = 16;
+const MAX_SENT_ICONS = 500;
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 function bytesToBase64(bytes) {
@@ -206,7 +216,8 @@ function bytesToBase64(bytes) {
 }
 
 function persistSentIcons() {
-  const list = Array.from(sentIcons).slice(-500);
+  while (sentIcons.size > MAX_SENT_ICONS) sentIcons.delete(sentIcons.values().next().value);
+  const list = Array.from(sentIcons);
   iconWriteChain = iconWriteChain
     .catch(() => {})
     .then(() => Ext.storageSet({ [STORAGE_KEYS.icons]: list }))
@@ -218,69 +229,69 @@ function persistSentIcons() {
  * 每个主域名只上报一次 32px favicon（Chrome/Edge 的 _favicon 接口）。
  * 失败静默跳过：图标只是装饰，不能影响页面计时与待发队列。
  */
-async function maybeSendIcon(pageUrl) {
-  if (browserName === "Firefox") return; // Firefox 没有 _favicon 接口，界面显示首字母占位
-  const host = Protocol.displayHost(pageUrl);
-  const domain = Protocol.mainDomain(host);
-  if (!domain || sentIcons.has(domain)) return;
-  if (!isSocketReady()) return;
-  const runtime =
-    typeof chrome !== "undefined" && chrome.runtime
-      ? chrome.runtime
-      : typeof browser !== "undefined" && browser.runtime
-        ? browser.runtime
-        : null;
-  if (!runtime || typeof runtime.getURL !== "function") return;
+async function readIcon(pageUrl, domain) {
+  if (typeof chrome === "undefined" || typeof chrome.runtime?.getURL !== "function") return null;
   try {
-    const iconUrl =
-      runtime.getURL("/_favicon/?page_url=") +
-      encodeURIComponent(pageUrl) +
-      "&size=32";
-    const response = await fetch(iconUrl);
-    if (!response.ok) return;
+    const iconUrl = new URL(chrome.runtime.getURL("/_favicon/"));
+    iconUrl.searchParams.set("page_url", pageUrl);
+    iconUrl.searchParams.set("size", "32");
+    const response = await fetch(iconUrl.href);
+    if (!response.ok) return null;
     const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.length < 8 || bytes.length > MAX_ICON_BYTES) return;
-    for (let i = 0; i < PNG_SIGNATURE.length; i += 1) {
-      if (bytes[i] !== PNG_SIGNATURE[i]) return;
-    }
-    const payload = {
-      type: "icons",
-      icons: [{ domain, png: bytesToBase64(bytes) }],
-    };
-    if (sendJson(payload)) {
-      sentIcons.add(domain);
-      persistSentIcons();
-    }
+    if (bytes.length > MAX_ICON_BYTES || !PNG_SIGNATURE.every((byte, i) => bytes[i] === byte)) return null;
+    return { domain, png: bytesToBase64(bytes) };
   } catch (_) {
-    /* 图标失败不影响统计 */
+    return null;
   }
 }
 
+function sendIcons(icons, socket) {
+  if (socket !== ws || icons.length === 0) return;
+  const unsent = icons.filter(({ domain }) => !sentIcons.has(domain));
+  if (unsent.length === 0 || !sendJson({ type: "icons", icons: unsent })) return;
+  for (const { domain } of unsent) sentIcons.add(domain);
+  persistSentIcons();
+}
+
+async function maybeSendIcon(pageUrl) {
+  if (browserName === "Firefox" || !isSocketReady()) return;
+  const domain = Protocol.mainDomain(Protocol.displayHost(pageUrl));
+  if (!domain || sentIcons.has(domain)) return;
+  const socket = ws;
+  const icon = await readIcon(pageUrl, domain);
+  if (icon) sendIcons([icon], socket);
+}
+
 /**
- * 连上后扫描一次已打开的标签页，把常见站点的图标补上（只发没发过的主域名）。
- * 这样以前的记录不用重新打开每个网站也能看到图标。
+ * 握手成功后按需补齐常见网站图标。每次后台启动最多扫描一次，
+ * 读取有限数量的缓存图标，再合并发送和保存。
  */
 async function sendIconsForOpenTabs() {
-  if (browserName === "Firefox" || !isSocketReady()) return;
+  if (browserName === "Firefox" || openTabIconsScanned || !isSocketReady()) return;
   const tabsApi = typeof chrome !== "undefined" ? chrome.tabs : null;
   if (!tabsApi || typeof tabsApi.query !== "function") return;
+  openTabIconsScanned = true;
+  const socket = ws;
   const tabs = await new Promise((resolve) => {
     try {
-      tabsApi.query({}, (list) => resolve(Array.isArray(list) ? list : []));
+      tabsApi.query({}, (list) => resolve(!chrome.runtime.lastError && Array.isArray(list) ? list : []));
     } catch (_) {
       resolve([]);
     }
   });
   const seen = new Set();
+  const icons = [];
   for (const tab of tabs) {
-    const url = tab && typeof tab.url === "string" ? tab.url : "";
-    if (!url || !/^https?:/i.test(url)) continue;
+    if (socket !== ws || seen.size >= MAX_OPEN_TAB_ICONS) break;
+    const url = Protocol.cleanUrl(tab?.url);
+    if (!url || !tab.favIconUrl) continue;
     const domain = Protocol.mainDomain(Protocol.displayHost(url));
     if (!domain || seen.has(domain) || sentIcons.has(domain)) continue;
     seen.add(domain);
-    await maybeSendIcon(url);
-    if (!isSocketReady()) break;
+    const icon = await readIcon(url, domain);
+    if (icon) icons.push(icon);
   }
+  sendIcons(icons, socket);
 }
 
 // ------------------------------------------------------------- transport
@@ -311,6 +322,7 @@ function sendJson(payload) {
 
 /** Resend every unacknowledged event in batches of at most 50. */
 async function flushPending() {
+  if (pending.length === 0 || !isSocketReady()) return;
   await pendingWriteChain.catch(() => {});
   if (!isSocketReady()) return;
   const snapshot = pending.map(cloneWirePage);
@@ -343,12 +355,26 @@ function clearReconnectTimer() {
   }
 }
 
+function clearReconnectAlarm() {
+  reconnectAlarmArmed = false;
+  if (browserName !== "Firefox") Ext.clearAlarm(RECONNECT_ALARM).catch(() => {});
+}
+
 function scheduleReconnect() {
   if (unauthorized || reconnectTimer !== null) return;
+  // Chrome may suspend the worker while the daemon is offline. Keep a
+  // browser-managed wakeup alongside the short-lived JS retry timer.
+  if (!reconnectAlarmArmed && browserName !== "Firefox") {
+    reconnectAlarmArmed = true;
+    Ext.createAlarm(RECONNECT_ALARM, { delayInMinutes: 1 }).catch((err) => {
+      reconnectAlarmArmed = false;
+      logWarn("无法设置重连闹钟", err);
+    });
+  }
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
     connect();
-  }, TIMING.RECONNECT_MS);
+  }, offlinePaused ? TIMING.OFFLINE_RECONNECT_MS : TIMING.RECONNECT_MS);
 }
 
 function stopPing() {
@@ -364,6 +390,7 @@ function startPing(sock, seq) {
     if (seq !== socketSeq || ws !== sock || sock.readyState !== WS_OPEN) return;
     // A missing pong is fine; pings only keep the connection/worker alive.
     rawSend(sock, Protocol.createPing(Date.now()));
+    flushPending().catch((err) => logWarn("补发待发送记录失败", err));
   }, TIMING.PING_MS);
 }
 
@@ -430,6 +457,7 @@ function connect() {
 }
 
 function onSocketOpen(sock, seq) {
+  clearReconnectAlarm();
   connected = true;
   helloSent = false;
   failures = 0;
@@ -456,7 +484,6 @@ function onSocketOpen(sock, seq) {
   startPing(sock, seq);
   // hello is sent first; WebSocket preserves order, so these batches follow.
   flushPending().catch((err) => logWarn("补发待发送记录失败", err));
-  sendIconsForOpenTabs().catch(() => {});
   if (!tracker.isPaused()) checkNow();
 }
 
@@ -491,6 +518,7 @@ function onSocketMessage(raw) {
       }
       if (message.state === "sleep") setServerPaused(true, now);
       else if (message.state === "active") setServerPaused(false, now);
+      sendIconsForOpenTabs().catch(() => {});
       break;
     case "sleep":
       setServerPaused(true, now);
@@ -519,7 +547,7 @@ function setServerPaused(value, now) {
   if (serverPaused === next) return;
   serverPaused = next;
   handleTrackerEvents(tracker.setServerPaused(next, now));
-  if (!tracker.isPaused()) checkNow();
+  refreshObservation();
 }
 
 function setOfflinePaused(value, now) {
@@ -527,7 +555,7 @@ function setOfflinePaused(value, now) {
   if (offlinePaused === next) return;
   offlinePaused = next;
   handleTrackerEvents(tracker.setOfflinePaused(next, now));
-  if (!tracker.isPaused()) checkNow();
+  refreshObservation();
 }
 
 function applyIdleAway(away, now) {
@@ -535,7 +563,7 @@ function applyIdleAway(away, now) {
   if (idleAway === next) return;
   idleAway = next;
   handleTrackerEvents(tracker.setIdleAway(next, now));
-  if (!tracker.isPaused()) checkNow();
+  refreshObservation();
 }
 
 /** Ask the idle API for the current state (locked counts as away). */
@@ -568,25 +596,21 @@ function handleUnauthorized(now) {
   if (unauthorized) return;
   unauthorized = true;
   clearReconnectTimer();
+  clearReconnectAlarm();
   dropSocket();
-  serverPaused = true;
-  handleTrackerEvents(tracker.setServerPaused(true, now));
-}
-
-function reconnectNow() {
-  clearReconnectTimer();
-  dropSocket();
-  failures = 0;
-  connect();
+  setServerPaused(true, now);
+  Ext.storageSet({ [STORAGE_KEYS.unauthorized]: settingsRevision }).catch((err) => logWarn("无法保存授权状态", err));
 }
 
 // -------------------------------------------------------- tab observation
 
 async function performCheck() {
   let page = null;
+  let windowId = null;
   try {
     const win = await Ext.getLastFocusedWindow();
     if (win && win.focused) {
+      windowId = win.id;
       const tabs = await Ext.queryActiveTab(win.id);
       const tab = Array.isArray(tabs) && tabs.length > 0 ? tabs[0] : null;
       if (tab) {
@@ -599,9 +623,12 @@ async function performCheck() {
   } catch (_) {
     // No usable window/tab snapshot: settle and stop tracking for now.
     page = null;
+    windowId = undefined;
   }
-  if (!initialized) return;
+  if (tracker.isPaused() || checkAgain) return;
+  focusedWindowId = windowId;
   handleTrackerEvents(tracker.check(page, Date.now()));
+  updateCheckTimer();
 }
 
 /**
@@ -609,7 +636,7 @@ async function performCheck() {
  * browser APIs coalesce into one more check, so the latest tab state wins.
  */
 function checkNow() {
-  if (!initialized) return Promise.resolve();
+  if (!initialized || tracker.isPaused()) return Promise.resolve();
   if (checkInFlight) {
     checkAgain = true;
     return Promise.resolve();
@@ -620,21 +647,28 @@ function checkNow() {
       do {
         checkAgain = false;
         await performCheck();
-      } while (checkAgain);
+      } while (checkAgain && !tracker.isPaused());
     } finally {
       checkInFlight = false;
     }
   })();
 }
 
-function startTimers() {
-  if (checkTimer !== null) return;
-  checkTimer = setInterval(() => {
-    checkNow().catch((err) => logWarn("定时检查标签页失败", err));
-  }, TIMING.CHECK_MS);
-  resendTimer = setInterval(() => {
-    flushPending().catch((err) => logWarn("定时重发失败", err));
-  }, TIMING.RESEND_MS);
+function updateCheckTimer() {
+  const sliceStart = tracker.snapshot().current?.startedAtMs ?? null;
+  if (sliceStart === checkSliceStart) return;
+  checkSliceStart = sliceStart;
+  if (checkTimer !== null) clearInterval(checkTimer);
+  checkTimer = sliceStart === null ? null : setInterval(requestCheck, TIMING.CHECK_MS);
+}
+
+function refreshObservation() {
+  if (tracker.isPaused()) {
+    focusedWindowId = null;
+    updateCheckTimer();
+  } else {
+    requestCheck();
+  }
 }
 
 // ----------------------------------------------------------- settings
@@ -644,8 +678,17 @@ async function saveSettings(raw) {
   if (parsed.errors.length > 0) throw new Error(parsed.errors[0]);
   const next = parsed.settings;
 
-  await Ext.storageSet({ [STORAGE_KEYS.settings]: next });
+  const revision = uuid();
+  await Ext.storageSet({
+    [STORAGE_KEYS.settings]: next,
+    [STORAGE_KEYS.settingsRevision]: revision,
+  });
+  // Detach callbacks tied to the previous settings before updating the revision.
+  clearReconnectTimer();
+  clearReconnectAlarm();
+  dropSocket();
   settings = next;
+  settingsRevision = revision;
 
   // Apply the idle preference before reconnecting so an idle user does not
   // briefly start counting. Unauthorized stays paused (serverPaused) until
@@ -654,7 +697,8 @@ async function saveSettings(raw) {
   else applyIdleAway(false, Date.now());
 
   unauthorized = false;
-  reconnectNow();
+  failures = 0;
+  connect();
   return { ...settings };
 }
 
@@ -767,8 +811,8 @@ function requestCheck() {
 }
 
 function registerListeners() {
-  Ext.onTabActivated(() => {
-    requestCheck();
+  Ext.onTabActivated(({ windowId }) => {
+    if (checkInFlight || focusedWindowId === undefined || focusedWindowId === windowId) requestCheck();
   });
   Ext.onTabUpdated((tabId, changeInfo, tab) => {
     if (!changeInfo || typeof changeInfo !== "object") return;
@@ -778,13 +822,23 @@ function registerListeners() {
       Object.prototype.hasOwnProperty.call(changeInfo, "title");
     if (!relevant) return;
     if (tab && tab.active === false) return; // background tabs are not counted
+    if (!checkInFlight && focusedWindowId !== undefined) {
+      if (focusedWindowId === null || (tab?.windowId != null && tab.windowId !== focusedWindowId)) return;
+    }
     requestCheck();
   });
+  Ext.onTabReplaced(requestCheck);
   Ext.onWindowFocusChanged(() => {
     requestCheck();
   });
   Ext.onIdleStateChanged((state) => {
     runWhenReady(() => handleIdleStateChanged(state));
+  });
+  Ext.onStartup(() => runWhenReady(connect));
+  Ext.onAlarm(({ name }) => {
+    if (name !== RECONNECT_ALARM) return;
+    reconnectAlarmArmed = false;
+    runWhenReady(connect);
   });
   Ext.onMessage((message) => handleRuntimeMessage(message));
 }
@@ -794,12 +848,13 @@ async function boot() {
 
   let stored = {};
   try {
-    stored = (await Ext.storageGet([STORAGE_KEYS.settings, STORAGE_KEYS.pending, STORAGE_KEYS.clientId, STORAGE_KEYS.icons])) || {};
+    stored = (await Ext.storageGet(Object.values(STORAGE_KEYS))) || {};
   } catch (err) {
     logWarn("读取本地存储失败，将使用默认值", err);
   }
 
   settings = Protocol.sanitizeSettings(stored[STORAGE_KEYS.settings]);
+  settingsRevision = stored[STORAGE_KEYS.settingsRevision] ?? settingsRevision;
   pending = Protocol.sanitizePending(stored[STORAGE_KEYS.pending]);
   sentIcons = new Set(
     Array.isArray(stored[STORAGE_KEYS.icons])
@@ -829,7 +884,11 @@ async function boot() {
 
   initialized = true;
   updateBadge();
-  startTimers();
+  if (stored[STORAGE_KEYS.unauthorized] === settingsRevision) {
+    unauthorized = true;
+    clearReconnectAlarm();
+    setServerPaused(true, Date.now());
+  }
 
   if (settings.idlePause) await refreshIdleState();
   else applyIdleAway(false, Date.now());

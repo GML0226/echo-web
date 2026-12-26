@@ -147,6 +147,10 @@
     return addListener(requireNs().tabs.onUpdated, handler);
   }
 
+  function onTabReplaced(handler) {
+    return addListener(requireNs().tabs.onReplaced, handler);
+  }
+
   function onWindowFocusChanged(handler) {
     return addListener(requireNs().windows.onFocusChanged, handler);
   }
@@ -174,7 +178,24 @@
     return addListener(requireNs().idle.onStateChanged, handler);
   }
 
+  // Chrome MV3 can suspend the worker while its reconnect timer is pending.
+  async function createAlarm(name, options) {
+    await requireNs().alarms.create(name, options);
+  }
+
+  function clearAlarm(name) {
+    return invoke(requireNs().alarms, "clear", [name]);
+  }
+
+  function onAlarm(handler) {
+    return addListener(requireNs().alarms?.onAlarm, handler);
+  }
+
   // ------------------------------------------------------------ runtime msgs
+
+  function onStartup(handler) {
+    return addListener(requireNs().runtime.onStartup, handler);
+  }
 
   function sendRuntimeMessage(message) {
     return invoke(requireNs().runtime, "sendMessage", [message]);
@@ -275,10 +296,15 @@
     queryActiveTab,
     onTabActivated,
     onTabUpdated,
+    onTabReplaced,
     onWindowFocusChanged,
     setIdleDetectionInterval,
     queryIdleState,
     onIdleStateChanged,
+    createAlarm,
+    clearAlarm,
+    onAlarm,
+    onStartup,
     sendRuntimeMessage,
     onMessage,
     onStorageChanged,

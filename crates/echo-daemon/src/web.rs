@@ -17,10 +17,10 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use echo_core::config::Config;
 use echo_core::web::{self, WebClientMessage, WebIconDraft, WebSpan};
 use echo_core::Db;
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::json;
 use tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tungstenite::http::StatusCode;
@@ -125,15 +125,26 @@ fn accept_loop(
     }
 }
 
+fn configure_connection(stream: &TcpStream, read_timeout: Duration) -> io::Result<()> {
+    // Windows 的 accept 会继承监听 socket 的非阻塞模式。必须切回阻塞模式，
+    // 否则空闲连接的 read 会立即返回 WouldBlock，绕过读超时并持续占用 CPU。
+    stream.set_nonblocking(false)?;
+    stream.set_read_timeout(Some(read_timeout))?;
+    stream.set_write_timeout(Some(HANDSHAKE_TIMEOUT))
+}
+
 fn serve_connection(
-    mut stream: TcpStream,
+    stream: TcpStream,
     conn_id: u64,
     stop: Arc<AtomicBool>,
     wake: isize,
     inbox: Sender<WebInbound>,
 ) {
+    if let Err(e) = configure_connection(&stream, HANDSHAKE_TIMEOUT) {
+        echo_core::log_warn!("配置网站统计连接失败：{e}");
+        return;
+    }
     let _ = stream.set_nodelay(true);
-    let _ = stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT));
     let handshake = accept_hdr(stream, |req: &Request, resp: Response| {
         let path = req.uri().path();
         if path != "/echo-web" && path != "/TaiWebSentry" {
@@ -152,7 +163,10 @@ fn serve_connection(
             return;
         }
     };
-    let _ = ws.get_mut().set_read_timeout(Some(POLL_INTERVAL));
+    if let Err(e) = ws.get_ref().set_read_timeout(Some(POLL_INTERVAL)) {
+        echo_core::log_warn!("设置网站统计读超时失败：{e}");
+        return;
+    }
 
     let (out_tx, out_rx) = mpsc::channel::<WebOutbound>();
     if inbox
@@ -173,7 +187,7 @@ fn serve_connection(
         loop {
             match out_rx.try_recv() {
                 Ok(WebOutbound::Text(text)) => {
-                    if ws.send(Message::text(text)).is_err() || ws.flush().is_err() {
+                    if ws.send(Message::text(text)).is_err() {
                         finish_connection(conn_id, &inbox, wake);
                         return;
                     }
@@ -692,5 +706,30 @@ mod tests {
         assert_eq!(reject(403, "Forbidden").status(), StatusCode::FORBIDDEN);
         assert_eq!(reject(404, "Not Found").status(), StatusCode::NOT_FOUND);
         assert_eq!(reject(999, "Bad").status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn accepted_stream_is_reset_to_blocking() {
+        use std::io::Read as _;
+        use std::net::TcpStream;
+        use std::time::Instant;
+
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let _client = TcpStream::connect(addr).unwrap();
+        let (stream, _) = listener.accept().unwrap();
+
+        let mut stream = stream;
+        configure_connection(&stream, Duration::from_millis(200)).unwrap();
+
+        let started = Instant::now();
+        let mut buf = [0u8; 1];
+        let err = stream.read(&mut buf).unwrap_err();
+        assert!(matches!(
+            err.kind(),
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+        ));
+        assert!(started.elapsed() >= Duration::from_millis(100));
     }
 }

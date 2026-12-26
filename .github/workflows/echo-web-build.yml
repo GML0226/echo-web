@@ -1,10 +1,10 @@
-# 云构建：推送 main 或手动触发 → 运行测试 → 构建 Windows 安装包与浏览器扩展 → 上传 Actions 产物。
+# 云构建：推送 main / web/** 或手动触发 → 测试并打包 Windows 安装包和浏览器扩展。
 # 不需要在本地安装 Rust、Visual Studio 或 Inno Setup；在 GitHub Actions 页面下载 Artifacts 即可。
 name: echo-web-build
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'web/**']
   workflow_dispatch:
 
 permissions:
@@ -25,6 +25,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: 校验 Echo Web Time 扩展产物
+        shell: pwsh
+        run: node WebExtensions/Echo/scripts/build.mjs --check
+
+      - name: 运行 Echo Web Time 扩展测试
+        shell: pwsh
+        run: node --test WebExtensions/Echo/tests/
+
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.94"
@@ -35,11 +47,11 @@ jobs:
 
       - name: 运行 echo-core 单元测试
         shell: pwsh
-        run: cargo test -p echo-core
+        run: cargo test -p echo-core --locked
 
-      - name: 运行 Echo Web Time 扩展测试
+      - name: 运行 WebSocket 服务端回归测试
         shell: pwsh
-        run: node --test WebExtensions/Echo/tests/
+        run: cargo test -p echo-daemon --locked web::tests::
 
       - name: 准备 Inno Setup 与简体中文语言文件
         shell: pwsh
