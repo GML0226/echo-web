@@ -47,11 +47,11 @@ jobs:
 
       - name: 运行 echo-core 单元测试
         shell: pwsh
-        run: cargo test -p echo-core --locked
+        run: cargo test -p echo-core
 
       - name: 运行 WebSocket 服务端回归测试
         shell: pwsh
-        run: cargo test -p echo-daemon --locked 'web::tests::'
+        run: cargo test -p echo-daemon 'web::tests::'
 
       - name: 准备 Inno Setup 与简体中文语言文件
         shell: pwsh
