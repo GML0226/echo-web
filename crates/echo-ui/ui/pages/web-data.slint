@@ -78,7 +78,7 @@ export global WebData {
     in-out property <[WebBar]> series;
     in-out property <string> series-caption;
 
-    in-out property <string> privacy-note: "只保存域名、去掉查询参数和 # 片段的地址、可选标题与时长；数据只在本机，不读取页面内容、输入、密码或 Cookie。";
+    in-out property <string> privacy-note: "浏览记录、站点名称和图标保存在本机。Echo 会去除网址参数和 # 片段。";
 
     callback select-mode(index: int);
     callback prev();
