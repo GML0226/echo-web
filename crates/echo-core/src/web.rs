@@ -179,7 +179,7 @@ pub fn parse_client_message(text: &str) -> WebClientMessage {
     match obj.get("type").and_then(Value::as_str).unwrap_or("") {
         "hello" => WebClientMessage::Hello {
             token: string_field(obj, "token"),
-            browser: string_field(obj, "browser"),
+            browser: sanitize_short(&string_field(obj, "browser"), MAX_BROWSER_CHARS),
             client_id: string_field(obj, "clientId"),
             version: string_field(obj, "version"),
         },

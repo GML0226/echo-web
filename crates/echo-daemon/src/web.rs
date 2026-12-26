@@ -271,6 +271,7 @@ fn notify_wake(wake: isize) {
 struct Client {
     out: Sender<WebOutbound>,
     authorized: bool,
+    browser: String,
 }
 
 struct PendingWebEvent {
@@ -413,6 +414,7 @@ impl WebManager {
                     Client {
                         out,
                         authorized,
+                        browser: String::new(),
                     },
                 );
                 if !self.active {
@@ -427,8 +429,8 @@ impl WebManager {
                     return;
                 }
                 match web::parse_client_message(&text) {
-                    WebClientMessage::Hello { token, .. } => {
-                        self.handle_hello(conn_id, &token, config);
+                    WebClientMessage::Hello { token, browser, .. } => {
+                        self.handle_hello(conn_id, &token, browser, config);
                     }
                     WebClientMessage::Ping => {
                         self.send_json(
@@ -493,7 +495,7 @@ impl WebManager {
         }
     }
 
-    fn handle_hello(&mut self, conn_id: u64, token: &str, config: &Config) {
+    fn handle_hello(&mut self, conn_id: u64, token: &str, browser: String, config: &Config) {
         let expected = config.web.token.trim();
         if !expected.is_empty() && token.trim() != expected {
             self.send_json(
@@ -510,6 +512,7 @@ impl WebManager {
         }
         if let Some(client) = self.clients.get_mut(&conn_id) {
             client.authorized = true;
+            client.browser = browser;
         }
         self.send_json(
             conn_id,
@@ -534,10 +537,10 @@ impl WebManager {
         config: &Config,
         now: i64,
     ) {
-        let Some(authorized) = self.clients.get(&conn_id).map(|c| c.authorized) else {
+        let Some(client) = self.clients.get(&conn_id) else {
             return;
         };
-        if !authorized {
+        if !client.authorized {
             self.send_json(
                 conn_id,
                 json!({
@@ -578,6 +581,9 @@ impl WebManager {
             if !config.web.is_domain_allowed(&span.domain) {
                 discard_ids.push(span.event_id);
                 continue;
+            }
+            if span.browser.is_empty() {
+                span.browser.clone_from(&client.browser);
             }
             if self.pending.len() >= MAX_PENDING {
                 echo_core::log_warn!("网站统计待落盘队列已满，暂不接收新片段");
@@ -763,6 +769,7 @@ mod tests {
         let (out, replies) = mpsc::channel();
         manager.set_active(true, 100);
         manager.handle_inbound(WebInbound::Connected { conn_id: 1, out }, &mut db, &config, 100);
+        manager.handle_hello(1, "", "Firefox".into(), &config);
         manager.set_active(false, 120);
 
         let before = web::WebEventDraft {
@@ -771,7 +778,7 @@ mod tests {
             title: String::new(),
             start_ts: 110,
             duration: 12,
-            browser: "Chrome".into(),
+            browser: String::new(),
             source: "extension".into(),
         };
         let after = web::WebEventDraft {
@@ -780,6 +787,7 @@ mod tests {
             ..before.clone()
         };
         manager.handle_events(1, &[before, after], &mut db, &config, 135);
+        assert_eq!(manager.pending[0].span.browser, "Firefox");
         manager.flush_now(&mut db, 135);
         assert_eq!(manager.status().data_revision, 1);
         let summary = web::summary(db.conn(), echo_core::model::TimeRange::new(100, 135), &[]).unwrap();
