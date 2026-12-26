@@ -520,10 +520,11 @@ impl Db {
 
     /// 读取当前展示的网站图标（主域名 → PNG）。
     pub fn web_icon(&self, domain: &str) -> Result<Option<Vec<u8>>> {
-        self.conn
+        let icon = self.conn
             .prepare_cached("SELECT png FROM web_icon WHERE domain = ?1")?
             .query_row([domain], |row| row.get(0))
-            .optional()
+            .optional()?;
+        Ok(icon)
     }
 
     // ------------------------------------------------------------ 仪式
