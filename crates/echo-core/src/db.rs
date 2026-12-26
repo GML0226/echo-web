@@ -13,6 +13,7 @@ use std::time::Duration;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 
 use crate::model::{AppId, AppInfo, FlushBatch, NewApp, PresenceState};
+use crate::web::WebSiteName;
 
 /// 当前 schema 版本（= 迁移个数）。
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
@@ -117,6 +118,14 @@ CREATE TABLE web_icon (
   updated_at INTEGER NOT NULL
 );
 "#,
+    // v5：与时长、页面标题分开保存的站点名称。
+    r#"
+CREATE TABLE web_site_name (
+  domain       TEXT PRIMARY KEY,
+  name         TEXT NOT NULL,
+  primary_host INTEGER NOT NULL
+);
+"#,
 ];
 
 #[derive(Debug)]
@@ -159,6 +168,11 @@ pub type Result<T> = std::result::Result<T, DbError>;
 
 pub struct Db {
     conn: Connection,
+}
+
+pub struct WebSiteIdentity {
+    pub name: Option<String>,
+    pub png: Option<Vec<u8>>,
 }
 
 fn now_unix() -> i64 {
@@ -518,13 +532,24 @@ impl Db {
         Ok(written)
     }
 
-    /// 读取当前展示的网站图标（主域名 → PNG）。
-    pub fn web_icon(&self, domain: &str) -> Result<Option<Vec<u8>>> {
-        let icon = self.conn
-            .prepare_cached("SELECT png FROM web_icon WHERE domain = ?1")?
-            .query_row([domain], |row| row.get(0))
-            .optional()?;
-        Ok(icon)
+    /// 主站或 www 声明的名称优先。子站可补齐缺失名称。
+    pub fn upsert_web_site_name(&self, site: &WebSiteName) -> Result<usize> {
+        Ok(self.conn.prepare_cached(
+            "INSERT INTO web_site_name(domain, name, primary_host) VALUES (?1, ?2, ?3)
+             ON CONFLICT(domain) DO UPDATE SET name = excluded.name, primary_host = excluded.primary_host
+             WHERE excluded.primary_host > web_site_name.primary_host
+                OR (excluded.primary_host = 1 AND excluded.name != web_site_name.name)",
+        )?.execute(params![site.domain, site.name, site.primary_host])?)
+    }
+
+    pub fn web_site_identity(&self, domain: &str) -> Result<WebSiteIdentity> {
+        Ok(self.conn.prepare_cached(
+            "SELECT (SELECT name FROM web_site_name WHERE domain = ?1),
+                    (SELECT png FROM web_icon WHERE domain = ?1)",
+        )?.query_row([domain], |row| Ok(WebSiteIdentity {
+            name: row.get(0)?,
+            png: row.get(1)?,
+        }))?)
     }
 
     // ------------------------------------------------------------ 仪式
@@ -636,6 +661,44 @@ pub fn presence_spans(conn: &Connection) -> Result<Vec<crate::model::PresenceSpa
 mod tests {
     use super::*;
     use crate::model::*;
+
+    #[test]
+    fn site_name_upgrade_preserves_existing_history_and_icons() {
+        let mut db = Db { conn: Connection::open_in_memory().unwrap() };
+        db.conn.execute_batch("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);").unwrap();
+        for sql in &MIGRATIONS[..4] {
+            db.conn.execute_batch(sql).unwrap();
+        }
+        db.meta_set("schema_version", "4").unwrap();
+        db.conn.execute_batch(
+            "INSERT INTO web_span(event_id, domain, title, url, start_ts, end_ts, duration, received_at)
+             VALUES ('old', 'example.com', 'Old article', 'https://example.com/old', 1, 11, 10, 11);
+             INSERT INTO web_icon VALUES ('example.com', X'010203', 11);",
+        ).unwrap();
+
+        db.migrate().unwrap();
+        let mut site = WebSiteName {
+            host: "help.example.com".into(),
+            domain: "example.com".into(),
+            name: "Example Help".into(),
+            primary_host: false,
+        };
+        assert_eq!(db.upsert_web_site_name(&site).unwrap(), 1);
+        site.name = "Example".into();
+        site.primary_host = true;
+        assert_eq!(db.upsert_web_site_name(&site).unwrap(), 1);
+        assert_eq!(db.upsert_web_site_name(&site).unwrap(), 0);
+        site.name = "Other subdomain".into();
+        site.primary_host = false;
+        assert_eq!(db.upsert_web_site_name(&site).unwrap(), 0);
+
+        let identity = db.web_site_identity("example.com").unwrap();
+        assert_eq!(identity.name.as_deref(), Some("Example"));
+        assert_eq!(identity.png, Some(vec![1, 2, 3]));
+        let summary = crate::web::summary(db.conn(), TimeRange::new(1, 11), &[]).unwrap();
+        assert_eq!(summary.total_secs, 10);
+        assert_eq!(summary.pages[0].title, "Old article");
+    }
 
     fn app(db: &Db, name: &str) -> AppId {
         db.ensure_app(

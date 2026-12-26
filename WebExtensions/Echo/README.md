@@ -2,7 +2,7 @@
 
 Echo 自有的浏览器网页时间统计扩展，把「你正在浏览的网页」这段数据补进 Echo 的数字生活日记。
 
-它只统计**焦点浏览器窗口里的当前活动标签页**的停留时间，清洗掉 URL 里的隐私部分后，通过本机 WebSocket 发到 `EchoDaemon`。数据只发到本机，不联网。
+它只统计**焦点浏览器窗口里的当前活动标签页**的停留时间，清洗掉 URL 里的隐私部分后，通过本机 WebSocket 发到 `EchoDaemon`。
 
 - Chrome / Edge：Manifest V3（service worker），`minimum_chrome_version` 116。
 - Firefox：Manifest V2（`persistent: true` 常驻后台），`strict_min_version` 142。
@@ -21,7 +21,7 @@ Echo 自有的浏览器网页时间统计扩展，把「你正在浏览的网页
 - **可靠投递**：每条记录先写入待发队列并持久化到 `storage.local`，再发送。收到 `ack` 后按 `eventId` 移除；重连后和每 20 秒心跳时重发未确认的记录（每批最多 50 条）。待发上限 2000 条，超限丢最旧。
 - **重启可恢复**：service worker 重启或浏览器重开后，从 `storage.local` 恢复 `clientId`、设置与待发队列并自动重连。
 - **未授权保护**：服务端返回 `error: unauthorized` 时停止重连并暂停，直到用户在 popup 保存新设置后才重连，不无限打扰。
-- **网站图标**：Chrome/Edge 从浏览器缓存读取 32px 图标，按主域名去重，最多记住 500 个域名。后台启动并握手成功后，最多从已打开的标签页补发 16 个域名的图标。Firefox 使用首字母占位。
+- **站点资料**：Chrome/Edge 从浏览器缓存读取真实图标，首次连接最多从已打开的标签页补齐 16 个。授权后从活动页的站点名称标记识别站名，Firefox 也可读取标签页已经选中的图标。Echo 按主域名展示站点资料，历史时长和页面标题可以直接复用。
 - **Privacy by design**：发送前只保留 `scheme://host[:port]/path`，去掉 userinfo、query、`#` 片段；只统计 `http/https`；标题去首尾空白并截断到 300 字符。
 
 ---
@@ -62,7 +62,8 @@ WebExtensions/Echo/
 ├── shared/                     ← 跨端共享源码（唯一真源）
 │   ├── protocol.js             URL 清洗、标题截断、设置、hello/ping、批次、服务端帧解析、待发队列清洗
 │   ├── tracker.js              纯逻辑计时状态机（可在 Node 中单测）
-│   └── ext-api.js              Chrome 回调式 / Firefox Promise 式扩展 API 适配
+│   ├── ext-api.js              Chrome 回调式 / Firefox Promise 式扩展 API 适配
+│   └── site-name.js            授权后读取活动网页的站点名称标记
 ├── popup/                      ← popup 源码（唯一真源）
 │   └── popup.html / popup.css / popup.js
 ├── icons/                      ← 扩展图标（唯一真源，16/32/48/128 PNG）
@@ -112,6 +113,7 @@ WebExtensions/Echo/
 - **离开电脑自动暂停**：勾选后启用空闲检测（5 分钟无输入即暂停），默认勾选。
 - **保存并重连**：校验后持久化到 `chrome.storage.local`，并让后台立即用新设置重连。
 - **恢复默认**：一键回到默认设置（端口 19808、空令牌、空闲暂停开启）。
+- **识别网站名称**：点击「授权识别」允许扩展读取活动页的站点元数据。授权也可在弹窗中取消。
 
 设置持久化结构（`chrome.storage.local`）：
 
@@ -133,7 +135,7 @@ popup 遵循 MV3 CSP：**不含内联脚本、不含内联事件**，全部逻�
 
 1. hello（连上后立即发送）
    ```json
-   {"type":"hello","protocol":1,"version":"1.0.1","clientId":"<uuid>","browser":"Chrome|Edge|Firefox","token":"<可选，未配置时为空串>"}
+   {"type":"hello","protocol":1,"version":"1.0.2","clientId":"<uuid>","browser":"Chrome|Edge|Firefox","token":"<可选，未配置时为空串>"}
    ```
 2. ping（每 20 秒一次；服务端不回 pong 也不断线）
    ```json
@@ -151,12 +153,16 @@ popup 遵循 MV3 CSP：**不含内联脚本、不含内联事件**，全部逻�
    ```json
    {"type":"icons","icons":[{"domain":"example.com","png":"<base64 PNG>"}]}
    ```
+6. site_name（服务端在握手中声明 `siteNames: true` 且用户授权后发送）
+   ```json
+   {"type":"site_name","host":"www.example.com","name":"示例网站"}
+   ```
 
 `startTs` 为 Unix **秒**，`duration` 为正整数**秒**；`url` 为清洗后的地址；`title` 已去首尾空白并截断到 300 字符。
 
 **服务端 → 客户端**
 
-- `{"type":"hello_ack","protocol":1,"server":"EchoDaemon","state":"active"|"sleep","tokenOk":true}`
+- `{"type":"hello_ack","protocol":1,"server":"EchoDaemon","state":"active"|"sleep","tokenOk":true,"siteNames":true}`
 - `{"type":"ack","eventIds":["..."],"discarded":false}`（`discarded:true` 表示服务端已丢弃，客户端同样从待发队列移除）
 - `{"type":"pong","ts":...}`
 - 纯文本 `"sleep"` / `"wake"`（Tai Sentry 兼容），也兼容 `{"type":"sleep"}` / `{"type":"wake"}`
@@ -170,8 +176,8 @@ popup 遵循 MV3 CSP：**不含内联脚本、不含内联事件**，全部逻�
 
 - 只统计**焦点浏览器窗口的活动标签页**，后台标签页、其他窗口不计时。
 - URL 在发送前自行清洗：只保留 `scheme://host[:port]/path`，**去掉 userinfo、query、`#` 片段**；只统计 `http/https` 页面。
-- **不读取页面内容、键盘输入、密码或 Cookie**，也不注入脚本。
-- 数据**只发往本机** `127.0.0.1` 的 EchoDaemon，扩展本身不发起任何其他网络请求。
+- 站名识别只读取网页头部的站点名称标记。统计数据、站名和图标仅发往本机 `127.0.0.1` 的 EchoDaemon。
+- Firefox 需要时会从标签页选中的图标地址读取图片，读取时省略 Cookie 和来源地址。
 - 待发记录保存在本地 `chrome.storage.local`，发送成功后由 `ack` 清除。
 
 ---

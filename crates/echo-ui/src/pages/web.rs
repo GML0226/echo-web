@@ -2,7 +2,7 @@
 //!
 //! 数据口径：网页时长是浏览器应用时长的子集，单独展示，不参与「屏幕使用」总时长；
 //! 同一主域名下的子域名合并统计（例如 `cn.bing.com` 与 `www.bing.com` 都算 `bing.com`）。
-//! 可见时读取后台连接状态，网站记录或图标变化后才重新查询期间统计。
+//! 可见时读取后台连接状态，网站记录或站点资料变化后才重新查询期间统计。
 
 #[path = "home/png.rs"]
 #[allow(
@@ -60,7 +60,13 @@ struct WebState {
     sites: Rc<VecModel<WebSiteRow>>,
     pages: Rc<VecModel<WebPageRow>>,
     series: Rc<VecModel<WebBar>>,
-    icons: RefCell<HashMap<String, (Vec<u8>, Image)>>,
+    site_identities: RefCell<HashMap<String, SiteIdentity>>,
+}
+
+#[derive(Default)]
+struct SiteIdentity {
+    name: Option<String>,
+    icon: Option<(Vec<u8>, Image)>,
 }
 
 struct WebView {
@@ -93,7 +99,7 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         sites: Rc::new(VecModel::default()),
         pages: Rc::new(VecModel::default()),
         series: Rc::new(VecModel::default()),
-        icons: RefCell::new(HashMap::new()),
+        site_identities: RefCell::new(HashMap::new()),
     });
     STATE.with(|slot| *slot.borrow_mut() = Some(state.clone()));
 
@@ -394,7 +400,7 @@ impl WebState {
             }
             _ => {
                 self.view.replace(None);
-                self.icons.borrow_mut().clear();
+                self.site_identities.borrow_mut().clear();
                 self.apply_empty(&d);
             }
         }
@@ -434,18 +440,6 @@ impl WebState {
             .collect();
         super::sync_model(&self.series, bars);
 
-        let stat_a = match s.sites.first() {
-            Some(site) => WebStat {
-                label: "最常停留".into(),
-                value: site.domain.clone().into(),
-                sub: format_duration(site.secs).into(),
-            },
-            None => WebStat {
-                label: "最常停留".into(),
-                value: "—".into(),
-                sub: "".into(),
-            },
-        };
         let stat_b = match s
             .series
             .iter()
@@ -475,7 +469,6 @@ impl WebState {
                 sub: "".into(),
             },
         };
-        d.set_stat_a(stat_a);
         d.set_stat_b(stat_b);
     }
 
@@ -498,18 +491,30 @@ impl WebState {
                 page_count += 1;
             }
         }
-        self.load_icons(sites.clone().map(|site| &site.domain).chain(pages.iter().map(|(_, domain)| domain)));
-        let icons = self.icons.borrow();
-        let icon = |domain: &str| icons.get(domain).map(|(_, image)| image.clone()).unwrap_or_default();
+        self.load_site_identities(
+            sites.clone().map(|site| site.domain.as_str())
+                .chain(pages.iter().map(|(_, domain)| domain.as_str()))
+                .chain((!selected.is_empty()).then_some(selected.as_str())),
+        );
+        let identities = self.site_identities.borrow();
+        let icon = |domain: &str| {
+            identities.get(domain).and_then(|site| site.icon.as_ref())
+                .map(|(_, image)| image.clone()).unwrap_or_default()
+        };
+        let name = |domain: &str| identities.get(domain).and_then(|site| site.name.as_deref());
 
-        let site_rows = sites.enumerate().map(|(index, site)| WebSiteRow {
-            domain: site.domain.clone().into(),
-            duration: format_duration(site.secs).into(),
-            share: site.secs as f32 / s.total_secs as f32,
-            pages: site.pages as i32,
-            icon: icon(&site.domain),
-            initial: initial_of(&site.domain).into(),
-            color_index: (index % 8) as i32,
+        let site_rows = sites.enumerate().map(|(index, site)| {
+            let name = name(&site.domain).unwrap_or_else(|| fallback_site_name(&site.domain));
+            WebSiteRow {
+                domain: site.domain.as_str().into(),
+                name: name.into(),
+                duration: format_duration(site.secs).into(),
+                share: site.secs as f32 / s.total_secs as f32,
+                pages: site.pages as i32,
+                icon: icon(&site.domain),
+                initial: initial_of(name).into(),
+                color_index: (index % 8) as i32,
+            }
         }).collect();
         let page_rows = pages.iter().enumerate().map(|(index, (page, domain))| WebPageRow {
             title: page.title.clone().into(),
@@ -523,6 +528,13 @@ impl WebState {
 
         let shown_sites = self.site_limit.get().min(s.site_count);
         d.set_selected_site(selected.as_str().into());
+        d.set_selected_site_name(name(&selected).unwrap_or_else(|| fallback_site_name(&selected)).into());
+        d.set_stat_a(WebStat {
+            label: "最常停留".into(),
+            value: s.sites.first().map(|site| name(&site.domain).unwrap_or_else(|| fallback_site_name(&site.domain)))
+                .unwrap_or("—").into(),
+            sub: s.sites.first().map(|site| format_duration(site.secs)).unwrap_or_default().into(),
+        });
         d.set_has_more_sites(shown_sites < s.site_count);
         d.set_has_more_pages(pages.len() < page_count);
         d.set_sites_note(format!("显示 {shown_sites} / {} 个网站", s.site_count).into());
@@ -531,25 +543,31 @@ impl WebState {
         super::sync_model(&self.pages, page_rows);
     }
 
-    fn load_icons<'a>(&self, domains: impl Iterator<Item = &'a String>) {
-        let domains: HashSet<&str> = domains.map(String::as_str).collect();
-        let mut cache = self.icons.borrow_mut();
+    fn load_site_identities<'a>(&self, domains: impl Iterator<Item = &'a str>) {
+        let domains: HashSet<&str> = domains.collect();
+        let mut cache = self.site_identities.borrow_mut();
         cache.retain(|domain, _| domains.contains(domain.as_str()));
         let _ = self.ctx.with_db(|db| {
             for domain in domains {
-                match db.web_icon(domain) {
-                    Ok(Some(bytes)) => {
-                        if cache.get(domain).is_some_and(|(cached, _)| cached == &bytes) {
-                            continue;
+                match db.web_site_identity(domain) {
+                    Ok(identity) => {
+                        if identity.name.is_none() && identity.png.is_none() {
+                            cache.remove(domain);
+                        } else {
+                            let cached = cache.entry(domain.to_owned()).or_default();
+                            cached.name = identity.name;
+                            if cached.icon.as_ref().map(|(bytes, _)| bytes) != identity.png.as_ref() {
+                                cached.icon = identity.png.map(|bytes| {
+                                    let image = png::decode_rgba(&bytes).map_or_else(Image::default, |(w, h, rgba)| {
+                                        let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&rgba, w, h);
+                                        Image::from_rgba8(buf)
+                                    });
+                                    (bytes, image)
+                                });
+                            }
                         }
-                        let image = png::decode_rgba(&bytes).map_or_else(Image::default, |(w, h, rgba)| {
-                            let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&rgba, w, h);
-                            Image::from_rgba8(buf)
-                        });
-                        cache.insert(domain.to_string(), (bytes, image));
                     }
-                    Ok(None) => { cache.remove(domain); }
-                    Err(e) => echo_core::log_warn!("读取网站图标失败：{e}"),
+                    Err(e) => echo_core::log_warn!("读取站点资料失败：{e}"),
                 }
             }
         });
@@ -645,8 +663,29 @@ fn build_buckets(
     buckets
 }
 
-fn initial_of(domain: &str) -> String {
-    domain
+fn fallback_site_name(domain: &str) -> &str {
+    match domain {
+        "baidu.com" => "百度",
+        "bilibili.com" => "哔哩哔哩",
+        "bing.com" => "必应",
+        "chatgpt.com" => "ChatGPT",
+        "douyin.com" => "抖音",
+        "github.com" => "GitHub",
+        "google.com" => "Google",
+        "huawei.com" => "华为",
+        "huaweicloud.com" => "华为云",
+        "jd.com" => "京东",
+        "taobao.com" => "淘宝",
+        "weibo.com" => "微博",
+        "xiaohongshu.com" => "小红书",
+        "youtube.com" => "YouTube",
+        "zhihu.com" => "知乎",
+        _ => domain,
+    }
+}
+
+fn initial_of(label: &str) -> String {
+    label
         .chars()
         .next()
         .map(|c| c.to_uppercase().to_string())

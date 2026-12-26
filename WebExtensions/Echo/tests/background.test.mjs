@@ -164,6 +164,8 @@ async function startHarness(options = {}) {
     alarm: [],
     idle: [],
     storage: [],
+    permissionsAdded: [],
+    permissionsRemoved: [],
   };
   let windowFocused = options.focused !== false;
   let activeTab =
@@ -175,6 +177,8 @@ async function startHarness(options = {}) {
   const queryCounts = { windows: 0, activeTabs: 0, allTabs: 0 };
   const alarmTimers = new Map();
   const iconRequests = [];
+  const nameRequests = [];
+  let siteAccess = options.siteAccess ?? false;
 
   const storageLocal = {
     get(keys, callback) {
@@ -204,7 +208,7 @@ async function startHarness(options = {}) {
   const runtime = {
     lastError: undefined,
     onMessage: makeEvent(listeners.message),
-    getManifest: () => ({ version: "1.0.1" }),
+    getManifest: () => ({ version: "1.0.2" }),
     getURL: (pathname) => "chrome-extension://echo" + pathname,
   };
 
@@ -266,6 +270,19 @@ async function startHarness(options = {}) {
     tabs,
     idle,
     action,
+    permissions: {
+      contains(_permission, callback) {
+        queueMicrotask(() => callback(siteAccess));
+      },
+      onAdded: makeEvent(listeners.permissionsAdded),
+      onRemoved: makeEvent(listeners.permissionsRemoved),
+    },
+    scripting: {
+      executeScript(details, callback) {
+        nameRequests.push(details.target.tabId);
+        queueMicrotask(() => callback([{ result: options.siteName }]));
+      },
+    },
     alarms: {
       onAlarm: makeEvent(listeners.alarm),
       create(name, { delayInMinutes }) {
@@ -343,6 +360,7 @@ async function startHarness(options = {}) {
     actionCalls,
     queryCounts,
     iconRequests,
+    nameRequests,
     websockets: FakeWebSocket.instances,
     get activeTab() {
       return activeTab;
@@ -355,6 +373,10 @@ async function startHarness(options = {}) {
     },
     setIdleState(value) {
       idleState = value;
+    },
+    setSiteAccess(value) {
+      siteAccess = value;
+      this.fire(value ? "permissionsAdded" : "permissionsRemoved");
     },
     fire(name, ...args) {
       for (const listener of listeners[name].slice()) listener(...args);
@@ -430,7 +452,7 @@ test("启动握手：持久化 clientId，发送 hello，按 60 秒分片发送 
   assert.deepEqual(ws.frames()[0], {
     type: "hello",
     protocol: 1,
-    version: "1.0.1",
+    version: "1.0.2",
     clientId,
     browser: "Edge",
     token: "",
@@ -606,6 +628,7 @@ test("打开的标签页只在握手成功后限量补图，重连时不重复�
   await h.serverSend({ type: "hello_ack", state: "active", tokenOk: true });
   assert.equal(h.queryCounts.allTabs, 1);
   assert.equal(h.iconRequests.length, 16);
+  assert.equal(new URL(h.iconRequests[0]).searchParams.get("pageUrl"), openTabs[0].url);
   const frames = h.ws().frames().filter((frame) => frame.type === "icons");
   assert.equal(frames.length, 1);
   assert.equal(frames[0].icons.length, 16);
@@ -614,6 +637,37 @@ test("打开的标签页只在握手成功后限量补图，重连时不重复�
   await h.accept(1);
   await h.serverSend({ type: "hello_ack", state: "active", tokenOk: true }, 1);
   assert.equal(h.queryCounts.allTabs, 1);
+});
+
+test("网页加载后从活动标签采集站名和图标，站名授权独立于计时和 Chrome 图标", async () => {
+  const tab = { id: 11, url: "https://example.com/article?query=1#section", title: "Article title", status: "loading" };
+  const siteName = { host: "example.com", name: "Example Journal" };
+  const h = await startHarness({ activeTab: tab, siteName });
+  await h.accept();
+  await h.serverSend({ type: "hello_ack", state: "active", tokenOk: true, siteNames: true });
+  assert.equal(h.iconRequests.length, 0);
+  assert.equal(h.nameRequests.length, 0);
+
+  const loaded = { ...tab, status: "complete", favIconUrl: "https://example.com/favicon.ico" };
+  h.setActiveTab(loaded);
+  h.fire("tabUpdated", tab.id, { status: "complete", favIconUrl: loaded.favIconUrl }, { ...loaded, active: true });
+  await h.flush();
+  assert.equal(h.iconRequests.length, 1);
+  assert.equal(new URL(h.iconRequests[0]).searchParams.get("pageUrl"), tab.url);
+  assert.equal(h.nameRequests.length, 0);
+
+  h.setSiteAccess(true);
+  await h.flush();
+  assert.deepEqual(h.nameRequests, [tab.id]);
+  assert.deepEqual(h.ws().frames().find((frame) => frame.type === "site_name"), { type: "site_name", ...siteName });
+  h.setActiveTab({ ...loaded, title: "Updated article title" });
+  h.fire("tabUpdated", tab.id, { title: "Updated article title" }, { ...loaded, active: true });
+  await h.advance(15_000);
+  assert.equal(h.iconRequests.length, 1);
+  assert.deepEqual(h.nameRequests, [tab.id]);
+  h.setSiteAccess(false);
+  await h.flush();
+  assert.equal((await h.status()).current.title, "Updated article title");
 });
 
 test("离线暂停：断线后重连连续失败 5 次（约 50 秒）才暂停并结算，onopen 清零并恢复", async () => {

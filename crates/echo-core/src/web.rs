@@ -1,6 +1,7 @@
 //! 浏览器网页统计的纯逻辑：URL 清洗、扩展消息解析、SQLite 聚合查询。
 //!
-//! 隐私边界：只保留 `http` / `https` 页面的域名、去掉 query 与 fragment 的 URL、可选标题和时长；
+//! 隐私边界：只保留 `http` / `https` 页面的域名、去掉 query 与 fragment 的 URL、可选标题和时长，
+//! 以及用于排行显示的站点名称和图标；
 //! 不保存页面内容、输入、Cookie 或完整浏览历史。数据只来自本机扩展的 WebSocket。
 
 use std::collections::{HashMap, HashSet};
@@ -24,6 +25,7 @@ pub const MAX_TITLE_CHARS: usize = 300;
 pub const MAX_EVENT_ID_CHARS: usize = 128;
 pub const MAX_BROWSER_CHARS: usize = 32;
 pub const MAX_ICON_BASE64_CHARS: usize = 96 * 1024;
+const MAX_SITE_NAME_CHARS: usize = 80;
 
 /// 常见二级公共后缀：命中时主域名取三段（`example.com.cn`），否则取两段（`example.com`）。
 const MULTI_PART_SUFFIXES: &[&str] = &[
@@ -96,6 +98,14 @@ pub struct WebIconDraft {
     pub png_base64: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebSiteName {
+    pub host: String,
+    pub domain: String,
+    pub name: String,
+    pub primary_host: bool,
+}
+
 /// Echo Web Time 的新协议消息；同时兼容 Tai Sentry 的旧格式。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WebClientMessage {
@@ -108,6 +118,7 @@ pub enum WebClientMessage {
     Ping,
     Events(Vec<WebEventDraft>),
     Icons(Vec<WebIconDraft>),
+    SiteName(WebSiteName),
     Unknown,
 }
 
@@ -161,6 +172,30 @@ fn parse_legacy(obj: &Map<String, Value>) -> Option<WebEventDraft> {
     })
 }
 
+fn parse_site_name(obj: &Map<String, Value>) -> Option<WebSiteName> {
+    let host = obj.get("host")?.as_str()?.trim().trim_end_matches('.');
+    if host.is_empty() || host.len() > 253 || host.contains(['/', '\\', '?', '#', '@', '%']) {
+        return None;
+    }
+    let host = url::Host::parse(host).ok()?.to_string();
+    let domain = registrable_domain(&host);
+    let name = sanitize_title(obj.get("name")?.as_str()?)
+        .chars()
+        .filter(|&ch| !matches!(ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        .take(MAX_SITE_NAME_CHARS)
+        .collect::<String>();
+    let name = name.trim();
+    if name.is_empty() || name.eq_ignore_ascii_case(&host) || name.eq_ignore_ascii_case(&domain) {
+        return None;
+    }
+    Some(WebSiteName {
+        primary_host: host == domain || host.strip_prefix("www.") == Some(domain.as_str()),
+        host,
+        domain,
+        name: name.into(),
+    })
+}
+
 /// 解析一条来自扩展的文本消息。非法/不认识的消息返回 [`WebClientMessage::Unknown`]。
 pub fn parse_client_message(text: &str) -> WebClientMessage {
     let trimmed = text.trim();
@@ -184,6 +219,8 @@ pub fn parse_client_message(text: &str) -> WebClientMessage {
             version: string_field(obj, "version"),
         },
         "ping" => WebClientMessage::Ping,
+        "site_name" => parse_site_name(obj)
+            .map_or(WebClientMessage::Unknown, WebClientMessage::SiteName),
         "page" => parse_page(obj).map_or(WebClientMessage::Unknown, |d| {
             WebClientMessage::Events(vec![d])
         }),
@@ -203,6 +240,7 @@ pub fn parse_client_message(text: &str) -> WebClientMessage {
             };
             let icons = list
                 .iter()
+                .take(16)
                 .filter_map(|value| {
                     let icon = value.as_object()?;
                     let domain = registrable_domain(&string_field(icon, "domain"));
@@ -627,6 +665,26 @@ mod tests {
         assert_eq!(icons.len(), 1);
         assert_eq!(icons[0].domain, "google.com");
         assert_eq!(icons[0].png_base64, "iVBORw0KGgo=");
+    }
+
+    #[test]
+    fn parses_site_names_and_distinguishes_the_primary_host() {
+        let site = parse_client_message(r#"{"type":"site_name","host":"www.example.co.uk","name":"  示例\n 网站  "}"#);
+        assert_eq!(site, WebClientMessage::SiteName(WebSiteName {
+            host: "www.example.co.uk".into(),
+            domain: "example.co.uk".into(),
+            name: "示例 网站".into(),
+            primary_host: true,
+        }));
+        let site = parse_client_message(r#"{"type":"site_name","host":"docs.example.co.uk","name":"示例文档"}"#);
+        assert!(matches!(site, WebClientMessage::SiteName(WebSiteName { primary_host: false, .. })));
+        for invalid in [
+            r#"{"type":"site_name","host":"example.com/page","name":"示例"}"#,
+            r#"{"type":"site_name","host":"www.example.com","name":"example.com"}"#,
+            r#"{"type":"site_name","host":"example.com","name":"  "}"#,
+        ] {
+            assert_eq!(parse_client_message(invalid), WebClientMessage::Unknown);
+        }
     }
 
     #[test]

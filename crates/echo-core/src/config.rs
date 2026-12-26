@@ -249,7 +249,7 @@ pub struct Web {
     pub port: u16,
     /// 可选共享令牌；扩展在 hello 消息中携带，为空表示不校验
     pub token: String,
-    /// 是否保存页面标题；关闭后只保存域名、路径和时长
+    /// 是否保存页面明细中的标题
     pub store_titles: bool,
     /// 不计入网站统计的域名；`*.example.com` 同时匹配子域名
     pub excluded_domains: Vec<String>,

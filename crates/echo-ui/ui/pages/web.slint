@@ -195,7 +195,7 @@ component WebSiteLine {
 
     height: 46px;
     accessible-role: button;
-    accessible-label: "查看 " + root.site.domain + " 的页面";
+    accessible-label: "查看 " + root.site.name + " 的页面";
     accessible-action-default => { WebData.select-site(root.site.domain); }
 
     Rectangle {
@@ -236,14 +236,16 @@ component WebSiteLine {
             horizontal-stretch: 3;
             alignment: center;
             Label {
-                text: root.site.domain;
+                text: root.site.name;
                 style: Theme.body-strong;
                 overflow: elide;
             }
             Label {
-                text: root.site.pages + " 个页面";
+                text: root.site.pages + " 个页面"
+                    + (root.site.name == root.site.domain ? "" : " · " + root.site.domain);
                 style: Theme.caption;
                 color: Theme.text-2;
+                overflow: elide;
             }
         }
         ProgressBar {
@@ -445,7 +447,7 @@ component WebPageLine {
 }
 
 component WebPagesCard inherits Card {
-    title: WebData.selected-site == "" ? "页面明细" : "页面明细 · " + WebData.selected-site;
+    title: WebData.selected-site == "" ? "页面明细" : "页面明细 · " + WebData.selected-site-name;
     action-text: WebData.selected-site == "" ? "" : "显示全部网站";
     action-clicked => { WebData.select-site(""); }
     compact: Layout.compact;

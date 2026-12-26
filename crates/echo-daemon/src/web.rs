@@ -442,7 +442,24 @@ impl WebManager {
                         self.handle_events(conn_id, &drafts, db, config, now);
                     }
                     WebClientMessage::Icons(icons) => {
-                        self.handle_icons(conn_id, &icons, db, config, now);
+                        if self.require_authorized(conn_id) {
+                            self.handle_icons(&icons, db, now);
+                        }
+                    }
+                    WebClientMessage::SiteName(site) => {
+                        let host = site.host.strip_prefix("www.").unwrap_or(&site.host);
+                        if self.require_authorized(conn_id)
+                            && self.active
+                            && config.web.is_domain_allowed(host)
+                        {
+                            match db.upsert_web_site_name(&site) {
+                                Ok(written) if written > 0 => {
+                                    self.data_revision = self.data_revision.wrapping_add(1);
+                                }
+                                Ok(_) => {}
+                                Err(e) => echo_core::log_warn!("保存网站名称失败：{e}"),
+                            }
+                        }
                     }
                     WebClientMessage::Unknown => {}
                 }
@@ -451,27 +468,7 @@ impl WebManager {
     }
 
     /// 网站图标：扩展以 base64 上报 32px PNG；校验通过后按主域名缓存，失败静默忽略。
-    fn handle_icons(
-        &mut self,
-        conn_id: u64,
-        icons: &[WebIconDraft],
-        db: &mut Db,
-        config: &Config,
-        now: i64,
-    ) {
-        let Some(authorized) = self.clients.get(&conn_id).map(|c| c.authorized) else {
-            return;
-        };
-        let _ = config;
-        if !authorized {
-            self.send_json(
-                conn_id,
-                json!({"type":"error","code":"unauthorized","message":"需要 token"}),
-            );
-            self.close_client(conn_id);
-            self.clients.remove(&conn_id);
-            return;
-        }
+    fn handle_icons(&mut self, icons: &[WebIconDraft], db: &mut Db, now: i64) {
         let mut valid = Vec::new();
         for icon in icons {
             let Ok(bytes) = STANDARD.decode(icon.png_base64.as_bytes()) else {
@@ -520,6 +517,7 @@ impl WebManager {
                 "type": "hello_ack",
                 "protocol": 1,
                 "server": "EchoDaemon",
+                "siteNames": true,
                 "state": if self.active { "active" } else { "sleep" },
                 "tokenOk": true
             }),
@@ -537,22 +535,10 @@ impl WebManager {
         config: &Config,
         now: i64,
     ) {
-        let Some(client) = self.clients.get(&conn_id) else {
-            return;
-        };
-        if !client.authorized {
-            self.send_json(
-                conn_id,
-                json!({
-                    "type": "error",
-                    "code": "unauthorized",
-                    "message": "需要 token"
-                }),
-            );
-            self.close_client(conn_id);
-            self.clients.remove(&conn_id);
+        if !self.require_authorized(conn_id) {
             return;
         }
+        let client = &self.clients[&conn_id];
         let mut discard_ids = Vec::new();
         for draft in drafts {
             let Some(mut span) = web::make_span(draft, now, config.web.store_titles) else {
@@ -657,6 +643,22 @@ impl WebManager {
             let _ = client.out.send(WebOutbound::Close);
         }
     }
+
+    fn require_authorized(&mut self, conn_id: u64) -> bool {
+        let Some(client) = self.clients.get(&conn_id) else {
+            return false;
+        };
+        if client.authorized {
+            return true;
+        }
+        self.send_json(
+            conn_id,
+            json!({"type":"error","code":"unauthorized","message":"需要 token"}),
+        );
+        self.close_client(conn_id);
+        self.clients.remove(&conn_id);
+        false
+    }
 }
 
 impl Daemon {
@@ -734,6 +736,32 @@ mod tests {
         assert_eq!(reject(403, "Forbidden").status(), StatusCode::FORBIDDEN);
         assert_eq!(reject(404, "Not Found").status(), StatusCode::NOT_FOUND);
         assert_eq!(reject(1000, "Bad").status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn site_names_refresh_the_ui_when_an_authorized_site_changes() {
+        let mut manager = WebManager::new();
+        let mut db = Db::open_in_memory().unwrap();
+        let mut config = Config::default();
+        config.web.token = "required".into();
+        manager.set_active(true, 100);
+        let report = || WebInbound::Text {
+            conn_id: 1,
+            text: r#"{"type":"site_name","host":"www.example.test","name":"Example Journal"}"#.into(),
+        };
+        let (out, _replies) = mpsc::channel();
+        manager.handle_inbound(WebInbound::Connected { conn_id: 1, out }, &mut db, &config, 100);
+        manager.handle_inbound(report(), &mut db, &config, 100);
+        assert_eq!(manager.status().data_revision, 0);
+        assert!(db.web_site_identity("example.test").unwrap().name.is_none());
+
+        let (out, _replies) = mpsc::channel();
+        manager.handle_inbound(WebInbound::Connected { conn_id: 1, out }, &mut db, &config, 101);
+        manager.handle_hello(1, "required", "Chrome".into(), &config);
+        manager.handle_inbound(report(), &mut db, &config, 101);
+        manager.handle_inbound(report(), &mut db, &config, 102);
+        assert_eq!(manager.status().data_revision, 1);
+        assert_eq!(db.web_site_identity("example.test").unwrap().name.as_deref(), Some("Example Journal"));
     }
 
     #[test]

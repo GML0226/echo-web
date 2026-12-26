@@ -14,7 +14,7 @@
   "use strict";
 
   const PROTOCOL_VERSION = 1;
-  const EXTENSION_VERSION = "1.0.1";
+  const EXTENSION_VERSION = "1.0.2";
   const DEFAULT_PORT = 19808;
   const WS_HOST = "127.0.0.1";
   const WS_PATH = "/echo-web";

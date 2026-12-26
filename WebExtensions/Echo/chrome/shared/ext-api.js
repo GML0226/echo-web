@@ -155,6 +155,36 @@
     return addListener(requireNs().windows.onFocusChanged, handler);
   }
 
+  // Optional HTTP(S) access is used only for reading declared site metadata.
+  const sitePermission = { origins: ["*://*/*"] };
+
+  function hasSiteAccess() {
+    return invoke(requireNs().permissions, "contains", [sitePermission]);
+  }
+
+  function setSiteAccess(enabled) {
+    return invoke(requireNs().permissions, enabled ? "request" : "remove", [sitePermission]);
+  }
+
+  function onPermissionsChanged(handler) {
+    const permissions = requireNs().permissions;
+    addListener(permissions?.onAdded, handler);
+    addListener(permissions?.onRemoved, handler);
+  }
+
+  async function readSiteName(tabId) {
+    const ext = requireNs();
+    if (ext.scripting) {
+      const results = await invoke(ext.scripting, "executeScript", [{
+        target: { tabId },
+        files: ["shared/site-name.js"],
+      }]);
+      return results[0]?.result;
+    }
+    const results = await invoke(ext.tabs, "executeScript", [tabId, { file: "/shared/site-name.js" }]);
+    return results[0];
+  }
+
   // -------------------------------------------------------------------- idle
 
   /** Void in Chrome, promise in Firefox; never rejects. */
@@ -298,6 +328,10 @@
     onTabUpdated,
     onTabReplaced,
     onWindowFocusChanged,
+    hasSiteAccess,
+    setSiteAccess,
+    onPermissionsChanged,
+    readSiteName,
     setIdleDetectionInterval,
     queryIdleState,
     onIdleStateChanged,

@@ -120,7 +120,7 @@ test("hello / ping 消息字段符合协议", () => {
   assert.deepEqual(P.createHello({ clientId: "11111111-1111-4111-8111-111111111111", browser: "Edge", token: "secret" }), {
     type: "hello",
     protocol: 1,
-    version: "1.0.1",
+    version: "1.0.2",
     clientId: "11111111-1111-4111-8111-111111111111",
     browser: "Edge",
     token: "secret",
@@ -130,7 +130,7 @@ test("hello / ping 消息字段符合协议", () => {
   assert.equal(P.createHello({ clientId: "x", browser: "Chrome", token: 123 }).token, "");
   assert.equal(P.createHello({}).token, "");
   assert.equal(P.PROTOCOL_VERSION, 1);
-  assert.equal(P.EXTENSION_VERSION, "1.0.1");
+  assert.equal(P.EXTENSION_VERSION, "1.0.2");
 
   assert.deepEqual(P.createPing(1700000000123.9), { type: "ping", ts: 1700000000123 });
   assert.ok(Number.isInteger(P.createPing().ts));

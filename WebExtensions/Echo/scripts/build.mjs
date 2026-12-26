@@ -21,14 +21,14 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CHECK_ONLY = process.argv.includes("--check");
 
 const TARGETS = ["chrome", "firefox"];
-const SHARED_FILES = ["protocol.js", "tracker.js", "ext-api.js"];
+const SHARED_FILES = ["protocol.js", "tracker.js", "ext-api.js", "site-name.js"];
 const POPUP_FILES = ["popup.html", "popup.css", "popup.js"];
 const ICON_SIZES = [16, 32, 48, 128];
 const EXPECTED_NAME = "Echo Web Time";
-const EXPECTED_VERSION = "1.0.1";
+const EXPECTED_VERSION = "1.0.2";
 // Chrome/Edge 用 favicon 权限读取浏览器缓存的网站图标；Firefox 没有该接口。
 const EXPECTED_PERMISSIONS = {
-  chrome: ["tabs", "storage", "idle", "favicon", "alarms"],
+  chrome: ["tabs", "storage", "idle", "favicon", "alarms", "scripting"],
   firefox: ["tabs", "storage", "idle"],
 };
 const FIREFOX_BACKGROUND_SCRIPTS = ["shared/protocol.js", "shared/tracker.js", "shared/ext-api.js", "background.js"];
@@ -145,10 +145,11 @@ function validateCommonManifest(target, manifest) {
     sameStringSet(manifest.permissions, expectedPermissions),
     `${target}/manifest.json permissions 应恰为 ${JSON.stringify(expectedPermissions)}`
   );
-  check(
-    !manifest.host_permissions && !manifest.optional_permissions && !manifest.content_scripts,
-    `${target}/manifest.json 不应申请额外的主机权限、可选权限或内容脚本`
-  );
+  const optionalKey = target === "chrome" ? "optional_host_permissions" : "optional_permissions";
+  const otherKey = target === "chrome" ? "optional_permissions" : "optional_host_permissions";
+  check(sameStringSet(manifest[optionalKey], ["*://*/*"]), `${target}/manifest.json 应允许用户单独授权识别站点资料`);
+  check(!manifest.host_permissions && !manifest[otherKey] && !manifest.content_scripts,
+    `${target}/manifest.json 不应包含必需的主机权限或常驻内容脚本`);
 }
 
 function validateIconMap(target, label, iconMap) {

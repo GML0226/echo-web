@@ -336,7 +336,7 @@ export component SettingsPage {
                         }
                         if SettingsData.web-enabled: SettingRow {
                             title: "保存页面标题";
-                            description: "关闭后只保存域名、路径和时长；无论如何都不保存网址参数与 # 片段";
+                            description: "控制新记录是否保存页面标题。Echo 会去除网址参数和 # 片段。";
                             Switch {
                                 accessible-name: "保存页面标题";
                                 checked <=> SettingsData.web-store-titles;

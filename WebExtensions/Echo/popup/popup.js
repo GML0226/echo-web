@@ -21,6 +21,7 @@
   let saving = false;
   let formDirty = false;
   let disposed = false;
+  let siteAccess = false;
 
   function byId(id) {
     return document.getElementById(id);
@@ -204,6 +205,25 @@
     }
   }
 
+  function renderSiteAccess(enabled, detail) {
+    siteAccess = enabled;
+    setText(els.siteAccessButton, enabled ? "取消授权" : "授权识别");
+    setText(els.siteAccessDetail, detail || (enabled
+      ? "已开启，浏览网页时补全站点资料。"
+      : EchoApi.detectBrowserName() === "Firefox" ? "授权后获取站名和网站图标。" : "授权后读取活动网页声明的站名。"));
+    els.siteAccessButton.disabled = false;
+  }
+
+  async function toggleSiteAccess() {
+    els.siteAccessButton.disabled = true;
+    try {
+      await EchoApi.setSiteAccess(!siteAccess);
+      renderSiteAccess(await EchoApi.hasSiteAccess());
+    } catch (_) {
+      renderSiteAccess(siteAccess, "无法更改授权，请在浏览器扩展设置中重试。");
+    }
+  }
+
   function init() {
     els.status = byId("status");
     els.statusLabel = byId("status-label");
@@ -219,6 +239,8 @@
     els.formMessage = byId("form-message");
     els.saveButton = byId("save-button");
     els.resetButton = byId("reset-button");
+    els.siteAccessButton = byId("site-access-button");
+    els.siteAccessDetail = byId("site-access-detail");
 
     if (typeof EchoApi === "undefined") {
       showCommError(new Error("EchoApi unavailable"));
@@ -229,6 +251,10 @@
     els.resetButton.addEventListener("click", onReset);
     els.form.addEventListener("input", onFormEdited);
     els.form.addEventListener("change", onFormEdited);
+    els.siteAccessButton.addEventListener("click", toggleSiteAccess);
+    EchoApi.hasSiteAccess().then(renderSiteAccess, () => {
+      setText(els.siteAccessDetail, "无法读取浏览器授权状态。");
+    });
     window.addEventListener("pagehide", cleanup, { once: true });
 
     refreshStatus(true);

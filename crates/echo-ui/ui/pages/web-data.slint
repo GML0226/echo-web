@@ -3,6 +3,7 @@
 /// 网站排行的一行。
 export struct WebSiteRow {
     domain: string,
+    name: string,
     duration: string,
     share: float,
     pages: int,
@@ -69,6 +70,7 @@ export global WebData {
     in-out property <[WebSiteRow]> sites;
     in-out property <string> sites-note;
     in-out property <string> selected-site;
+    in-out property <string> selected-site-name;
     in-out property <bool> has-more-sites;
     in-out property <[WebPageRow]> pages;
     in-out property <string> pages-note;

@@ -2,7 +2,7 @@
  * Echo Web Time — background service worker (Chrome/Edge MV3) and
  * persistent background script (Firefox MV2).
  *
- * No DOM or window APIs are used here. All state that must survive a
+ * Only Firefox's background page uses the DOM to convert icons to PNG. State that must survive a
  * service-worker restart (settings, pending events, clientId) lives in
  * storage.local. Pending events are persisted before they are sent.
  */
@@ -27,7 +27,6 @@ const STORAGE_KEYS = Object.freeze({
   settings: "echoWebTime.settings",
   pending: "echoWebTime.pending",
   clientId: "echoWebTime.clientId",
-  icons: "echoWebTime.icons",
   unauthorized: "echoWebTime.unauthorized",
   settingsRevision: "echoWebTime.settingsRevision",
 });
@@ -59,10 +58,15 @@ let pending = [];
 let pendingWriteChain = Promise.resolve();
 let clientId = "";
 let browserName = "Chrome";
-/** 已经上报过图标的主域名（持久化，最多 500 个）。 */
-let sentIcons = new Set();
-let iconWriteChain = Promise.resolve();
+const sentIcons = new Set();
+const sentNames = new Set();
+const readingIcons = new Set();
+const readingNames = new Set();
 let openTabIconsScanned = false;
+let metadataSocket = null;
+let siteNamesSupported = false;
+let siteAccess = false;
+let lastMetadataTab = null;
 const tracker = Tracker.createTracker();
 
 let initialized = false;
@@ -186,7 +190,6 @@ function handleTrackerEvents(events) {
     pending.push(page);
     changed = true;
     while (pending.length > Protocol.MAX_PENDING) pending.shift();
-    maybeSendIcon(page.url).catch(() => {});
 
     persistPending().then(() => {
       if (!isSocketReady()) return;
@@ -199,11 +202,12 @@ function handleTrackerEvents(events) {
   if (changed) updateBadge();
 }
 
-// ------------------------------------------------------------- 网站图标
+// ------------------------------------------------------------- 站点资料
 
 const MAX_ICON_BYTES = 64 * 1024;
+const MAX_SOURCE_ICON_BYTES = 256 * 1024;
 const MAX_OPEN_TAB_ICONS = 16;
-const MAX_SENT_ICONS = 500;
+const MAX_SENT_SITES = 500;
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 function bytesToBase64(bytes) {
@@ -215,51 +219,119 @@ function bytesToBase64(bytes) {
   return btoa(binary);
 }
 
-function persistSentIcons() {
-  while (sentIcons.size > MAX_SENT_ICONS) sentIcons.delete(sentIcons.values().next().value);
-  const list = Array.from(sentIcons);
-  iconWriteChain = iconWriteChain
-    .catch(() => {})
-    .then(() => Ext.storageSet({ [STORAGE_KEYS.icons]: list }))
-    .catch(() => {});
-  return iconWriteChain;
+function rememberSite(set, key) {
+  set.add(key);
+  if (set.size > MAX_SENT_SITES) set.delete(set.values().next().value);
 }
 
-/**
- * 每个主域名只上报一次 32px favicon（Chrome/Edge 的 _favicon 接口）。
- * 失败静默跳过：图标只是装饰，不能影响页面计时与待发队列。
- */
-async function readIcon(pageUrl, domain) {
-  if (typeof chrome === "undefined" || typeof chrome.runtime?.getURL !== "function") return null;
+async function readChromiumIcon(pageUrl) {
+  const iconUrl = new URL(chrome.runtime.getURL("/_favicon/"));
+  iconUrl.searchParams.set("pageUrl", pageUrl);
+  iconUrl.searchParams.set("size", "32");
+  const response = await fetch(iconUrl.href);
+  if (!response.ok) return null;
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  return bytes.length <= MAX_ICON_BYTES && PNG_SIGNATURE.every((byte, i) => bytes[i] === byte)
+    ? bytesToBase64(bytes)
+    : null;
+}
+
+async function readFirefoxIcon(iconUrl) {
+  const inlineIcon = /^data:image\//i.test(iconUrl) && iconUrl.length <= MAX_SOURCE_ICON_BYTES;
+  if (!inlineIcon && !(siteAccess && Protocol.cleanUrl(iconUrl))) return null;
+  const response = await fetch(iconUrl, {
+    credentials: "omit",
+    redirect: "error",
+    referrerPolicy: "no-referrer",
+    signal: AbortSignal.timeout(3000),
+  });
+  if (!response.ok || !response.body) return null;
+
+  const stream = response.body.getReader();
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { value, done } = await stream.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_SOURCE_ICON_BYTES) {
+      await stream.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const imageUrl = URL.createObjectURL(new Blob(chunks, { type: response.headers.get("Content-Type") || "" }));
   try {
-    const iconUrl = new URL(chrome.runtime.getURL("/_favicon/"));
-    iconUrl.searchParams.set("page_url", pageUrl);
-    iconUrl.searchParams.set("size", "32");
-    const response = await fetch(iconUrl.href);
-    if (!response.ok) return null;
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.length > MAX_ICON_BYTES || !PNG_SIGNATURE.every((byte, i) => bytes[i] === byte)) return null;
-    return { domain, png: bytesToBase64(bytes) };
+    const image = new Image();
+    image.src = imageUrl;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 32;
+    const scale = 32 / Math.max(image.naturalWidth, image.naturalHeight);
+    const w = image.naturalWidth * scale;
+    const h = image.naturalHeight * scale;
+    canvas.getContext("2d").drawImage(image, (32 - w) / 2, (32 - h) / 2, w, h);
+    return canvas.toDataURL("image/png").split(",")[1];
+  } finally {
+    URL.revokeObjectURL(imageUrl);
+  }
+}
+
+async function readIcon(tab, domain) {
+  if (sentIcons.has(domain) || readingIcons.has(domain) || !tab.favIconUrl) return null;
+  if (!Protocol.cleanUrl(tab.favIconUrl) && !/^data:image\//i.test(tab.favIconUrl)) return null;
+  readingIcons.add(domain);
+  try {
+    const png = browserName === "Firefox"
+      ? await readFirefoxIcon(tab.favIconUrl)
+      : await readChromiumIcon(tab.url);
+    return png ? { domain, png } : null;
   } catch (_) {
     return null;
+  } finally {
+    readingIcons.delete(domain);
   }
 }
 
 function sendIcons(icons, socket) {
-  if (socket !== ws || icons.length === 0) return;
+  if (socket !== ws || socket !== metadataSocket || tracker.isPaused() || icons.length === 0) return;
   const unsent = icons.filter(({ domain }) => !sentIcons.has(domain));
   if (unsent.length === 0 || !sendJson({ type: "icons", icons: unsent })) return;
-  for (const { domain } of unsent) sentIcons.add(domain);
-  persistSentIcons();
+  for (const { domain } of unsent) rememberSite(sentIcons, domain);
 }
 
-async function maybeSendIcon(pageUrl) {
-  if (browserName === "Firefox" || !isSocketReady()) return;
-  const domain = Protocol.mainDomain(Protocol.displayHost(pageUrl));
-  if (!domain || sentIcons.has(domain)) return;
-  const socket = ws;
-  const icon = await readIcon(pageUrl, domain);
+async function sendTabIcon(tab, domain, socket) {
+  const icon = await readIcon(tab, domain);
   if (icon) sendIcons([icon], socket);
+}
+
+async function sendTabSiteName(tab, socket) {
+  if (!siteNamesSupported || !siteAccess || tab.status !== "complete" || !Number.isInteger(tab.id)) return;
+  const host = new URL(tab.url).hostname;
+  if (sentNames.has(host) || readingNames.has(host)) return;
+  readingNames.add(host);
+  try {
+    const site = await Ext.readSiteName(tab.id);
+    if (socket === ws && siteAccess && !tracker.isPaused() && site?.host === host && site.name) {
+      if (sendJson({ type: "site_name", host, name: site.name })) rememberSite(sentNames, host);
+    }
+  } catch (_) {
+    // Even with site access, the browser reserves some origins from scripting.
+  } finally {
+    readingNames.delete(host);
+  }
+}
+
+function observeSiteMetadata(tab) {
+  if (!isSocketReady() || ws !== metadataSocket) return;
+  const last = lastMetadataTab;
+  lastMetadataTab = tab;
+  if (!tab || tab.incognito || !Protocol.cleanUrl(tab.url)) return;
+  if (last?.id === tab.id && last?.url === tab.url && last?.status === tab.status && last?.favIconUrl === tab.favIconUrl) return;
+  const domain = Protocol.mainDomain(Protocol.displayHost(tab.url));
+  if (!domain) return;
+  sendTabIcon(tab, domain, ws).catch(() => {});
+  sendTabSiteName(tab, ws).catch(() => {});
 }
 
 /**
@@ -267,7 +339,7 @@ async function maybeSendIcon(pageUrl) {
  * 读取有限数量的缓存图标，再合并发送和保存。
  */
 async function sendIconsForOpenTabs() {
-  if (browserName === "Firefox" || openTabIconsScanned || !isSocketReady()) return;
+  if (browserName === "Firefox" || openTabIconsScanned || !isSocketReady() || ws !== metadataSocket || tracker.isPaused()) return;
   const tabsApi = typeof chrome !== "undefined" ? chrome.tabs : null;
   if (!tabsApi || typeof tabsApi.query !== "function") return;
   openTabIconsScanned = true;
@@ -282,13 +354,12 @@ async function sendIconsForOpenTabs() {
   const seen = new Set();
   const icons = [];
   for (const tab of tabs) {
-    if (socket !== ws || seen.size >= MAX_OPEN_TAB_ICONS) break;
-    const url = Protocol.cleanUrl(tab?.url);
-    if (!url || !tab.favIconUrl) continue;
-    const domain = Protocol.mainDomain(Protocol.displayHost(url));
+    if (socket !== ws || tracker.isPaused() || seen.size >= MAX_OPEN_TAB_ICONS) break;
+    if (!Protocol.cleanUrl(tab?.url) || !tab.favIconUrl || tab.incognito) continue;
+    const domain = Protocol.mainDomain(Protocol.displayHost(tab.url));
     if (!domain || seen.has(domain) || sentIcons.has(domain)) continue;
     seen.add(domain);
-    const icon = await readIcon(tab.url, domain);
+    const icon = await readIcon(tab, domain);
     if (icon) icons.push(icon);
   }
   sendIcons(icons, socket);
@@ -399,6 +470,7 @@ function dropSocket() {
   socketSeq += 1;
   const old = ws;
   ws = null;
+  metadataSocket = null;
   connected = false;
   helloSent = false;
   stopPing();
@@ -491,6 +563,7 @@ function onSocketClose(sock) {
   if (ws !== sock) return;
   const wasOpen = connected;
   ws = null;
+  metadataSocket = null;
   connected = false;
   helloSent = false;
   stopPing();
@@ -516,9 +589,12 @@ function onSocketMessage(raw) {
         handleUnauthorized(now);
         return;
       }
+      metadataSocket = ws;
+      siteNamesSupported = message.siteNames === true;
+      lastMetadataTab = null;
       if (message.state === "sleep") setServerPaused(true, now);
       else if (message.state === "active") setServerPaused(false, now);
-      sendIconsForOpenTabs().catch(() => {});
+      requestCheck();
       break;
     case "sleep":
       setServerPaused(true, now);
@@ -606,13 +682,14 @@ function handleUnauthorized(now) {
 
 async function performCheck() {
   let page = null;
+  let tab = null;
   let windowId = null;
   try {
     const win = await Ext.getLastFocusedWindow();
     if (win && win.focused) {
       windowId = win.id;
       const tabs = await Ext.queryActiveTab(win.id);
-      const tab = Array.isArray(tabs) && tabs.length > 0 ? tabs[0] : null;
+      tab = Array.isArray(tabs) && tabs.length > 0 ? tabs[0] : null;
       if (tab) {
         page = {
           url: typeof tab.url === "string" ? tab.url : "",
@@ -623,12 +700,15 @@ async function performCheck() {
   } catch (_) {
     // No usable window/tab snapshot: settle and stop tracking for now.
     page = null;
+    tab = null;
     windowId = undefined;
   }
   if (tracker.isPaused() || checkAgain) return;
   focusedWindowId = windowId;
   handleTrackerEvents(tracker.check(page, Date.now()));
   updateCheckTimer();
+  observeSiteMetadata(tab);
+  if (!openTabIconsScanned && browserName !== "Firefox") sendIconsForOpenTabs().catch(() => {});
 }
 
 /**
@@ -665,6 +745,7 @@ function updateCheckTimer() {
 function refreshObservation() {
   if (tracker.isPaused()) {
     focusedWindowId = null;
+    lastMetadataTab = null;
     updateCheckTimer();
   } else {
     requestCheck();
@@ -687,6 +768,11 @@ async function saveSettings(raw) {
   clearReconnectTimer();
   clearReconnectAlarm();
   dropSocket();
+  if (settings.port !== next.port) {
+    sentIcons.clear();
+    sentNames.clear();
+    openTabIconsScanned = false;
+  }
   settings = next;
   settingsRevision = revision;
 
@@ -816,10 +902,11 @@ function registerListeners() {
   });
   Ext.onTabUpdated((tabId, changeInfo, tab) => {
     if (!changeInfo || typeof changeInfo !== "object") return;
-    // Only URL/title changes can affect the tracked page or its label.
+    // A finished load or favicon update can supply metadata after navigation.
     const relevant =
       Object.prototype.hasOwnProperty.call(changeInfo, "url") ||
-      Object.prototype.hasOwnProperty.call(changeInfo, "title");
+      Object.prototype.hasOwnProperty.call(changeInfo, "title") ||
+      Object.prototype.hasOwnProperty.call(changeInfo, "favIconUrl") || changeInfo.status === "complete";
     if (!relevant) return;
     if (tab && tab.active === false) return; // background tabs are not counted
     if (!checkInFlight && focusedWindowId !== undefined) {
@@ -840,6 +927,13 @@ function registerListeners() {
     reconnectAlarmArmed = false;
     runWhenReady(connect);
   });
+  Ext.onPermissionsChanged(() => {
+    runWhenReady(async () => {
+      siteAccess = await Ext.hasSiteAccess().catch(() => false);
+      lastMetadataTab = null;
+      requestCheck();
+    });
+  });
   Ext.onMessage((message) => handleRuntimeMessage(message));
 }
 
@@ -856,11 +950,7 @@ async function boot() {
   settings = Protocol.sanitizeSettings(stored[STORAGE_KEYS.settings]);
   settingsRevision = stored[STORAGE_KEYS.settingsRevision] ?? settingsRevision;
   pending = Protocol.sanitizePending(stored[STORAGE_KEYS.pending]);
-  sentIcons = new Set(
-    Array.isArray(stored[STORAGE_KEYS.icons])
-      ? stored[STORAGE_KEYS.icons].filter((value) => typeof value === "string" && value.length > 0)
-      : []
-  );
+  siteAccess = await Ext.hasSiteAccess().catch(() => false);
   clientId =
     typeof stored[STORAGE_KEYS.clientId] === "string" && stored[STORAGE_KEYS.clientId].trim().length > 0
       ? stored[STORAGE_KEYS.clientId]
