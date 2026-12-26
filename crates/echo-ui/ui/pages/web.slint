@@ -231,6 +231,8 @@ component WebSiteLine {
             }
         }
         VerticalLayout {
+            min-width: 0px;
+            preferred-width: 0px;
             horizontal-stretch: 3;
             alignment: center;
             Label {
@@ -251,7 +253,7 @@ component WebSiteLine {
             thickness: 6px;
         }
         Label {
-            width: 78px;
+            width: 100px;
             text: root.site.duration;
             style: Theme.body;
             horizontal-alignment: right;
@@ -343,12 +345,16 @@ component WebBars {
         }
 
         if b.show-label: Label {
+            // 刻度间隔大于单根柱子的宽度，文字独立排布并留在图表内。
+            property <length> ideal-x: (i + 0.5) * root.slot - self.width / 2;
+            x: clamp(self.ideal-x, 0px, root.width - self.width) - i * root.slot;
             y: parent.height - Theme.caption.line-height;
-            width: parent.width;
+            width: min(48px, root.width);
             text: b.label;
             style: Theme.caption;
-            color: Theme.text-3;
-            horizontal-alignment: center;
+            color: Theme.text-2;
+            horizontal-alignment: self.ideal-x < 0px ? left
+                : self.ideal-x + self.width > root.width ? right : center;
         }
 
         Tooltip {
@@ -481,6 +487,7 @@ export component WebPage {
     property <float> grow: 0;
     property <bool> ready: root.active && !WebData.loading && WebData.has-data;
     property <string> selected: WebData.selected-site;
+    property <bool> stack-header: Layout.content-width < 640px;
     animate grow { duration: Theme.move-number; easing: Theme.ease; }
 
     init => {
@@ -499,9 +506,9 @@ export component WebPage {
     scroll := ScrollView {
         PageHeader {
             title: "网站";
-            if !Layout.compact: WebHeaderControls { }
+            if !root.stack-header: WebHeaderControls { }
         }
-        if Layout.compact: WebHeaderControls { }
+        if root.stack-header: WebHeaderControls { }
 
         WebCaptureCard { }
 

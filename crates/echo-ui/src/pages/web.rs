@@ -595,12 +595,14 @@ fn build_buckets(
             while s < range.end {
                 let e = (s + 3600).min(range.end);
                 let label = clock_label(s, tz);
+                let show_axis = e == range.end
+                    || (buckets.len().is_multiple_of(4) && range.end - e >= 3 * 3600);
                 buckets.push(Bucket {
                     range: TimeRange::new(s, e),
                     label: label.clone(),
                     axis: label,
                     detail: String::new(),
-                    show_axis: buckets.len().is_multiple_of(4) || e == range.end,
+                    show_axis,
                 });
                 s = e;
             }
@@ -619,7 +621,7 @@ fn build_buckets(
                     Mode::Month => (
                         format!("{}日", day.day()),
                         weekday_name(day).to_string(),
-                        index % 5 == 0 || day == period.last,
+                        day == period.last || (index % 5 == 0 && period.last.day() - day.day() >= 3),
                     ),
                     Mode::Day => unreachable!(),
                 };
