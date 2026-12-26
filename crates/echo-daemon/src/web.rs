@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use echo_core::config::Config;
+use echo_core::ipc::WebCaptureStatus;
 use echo_core::web::{self, WebClientMessage, WebIconDraft, WebSpan};
 use echo_core::Db;
 use serde_json::json;
@@ -286,8 +287,10 @@ pub struct WebManager {
     pending: Vec<PendingWebEvent>,
     pending_ids: HashSet<String>,
     active: bool,
+    paused_at: Option<i64>,
     state_initialized: bool,
     listening: bool,
+    data_revision: u64,
 }
 
 impl WebManager {
@@ -301,8 +304,10 @@ impl WebManager {
             pending: Vec::new(),
             pending_ids: HashSet::new(),
             active: false,
+            paused_at: None,
             state_initialized: false,
             listening: false,
+            data_revision: 0,
         }
     }
 
@@ -330,26 +335,37 @@ impl WebManager {
         self.listening = false;
         self.clients.clear();
         self.state_initialized = false;
+        self.paused_at = None;
+    }
+
+    pub fn status(&self) -> WebCaptureStatus {
+        WebCaptureStatus {
+            listening: self.listening,
+            active: self.active,
+            connections: self.clients.values().filter(|client| client.authorized).count(),
+            data_revision: self.data_revision,
+        }
     }
 
     /// 记录当前是否应该计时；变化时向所有连接广播 sleep / wake。
-    pub fn set_active(&mut self, active: bool) {
+    pub fn set_active(&mut self, active: bool, now: i64) {
         if self.state_initialized && self.active == active {
             return;
         }
+        self.paused_at = (self.state_initialized && self.active && !active).then_some(now);
         self.active = active;
         self.state_initialized = true;
         self.broadcast(if active { "wake" } else { "sleep" });
     }
 
     pub fn tick(&mut self, db: &mut Db, config: &Config, active: bool, now: i64) {
-        self.set_active(active);
+        self.set_active(active, now);
         self.process_inbox(db, config, now);
         self.flush(db, now);
     }
 
     pub fn on_wake(&mut self, db: &mut Db, config: &Config, active: bool, now: i64) {
-        self.set_active(active);
+        self.set_active(active, now);
         self.process_inbox(db, config, now);
         if self.pending.len() >= FLUSH_THRESHOLD {
             self.flush(db, now);
@@ -362,6 +378,7 @@ impl WebManager {
 
     /// 删除全部数据时丢掉未落盘片段；通知扩展这些事件已被丢弃，避免重发。
     pub fn discard_pending(&mut self) {
+        self.data_revision = self.data_revision.wrapping_add(1);
         let mut by_conn: HashMap<u64, Vec<String>> = HashMap::new();
         for pending in self.pending.drain(..) {
             self.pending_ids.remove(&pending.span.event_id);
@@ -469,8 +486,10 @@ impl WebManager {
         if valid.is_empty() {
             return;
         }
-        if let Err(e) = db.upsert_web_icons(&valid, now) {
-            echo_core::log_warn!("保存网站图标失败：{e}");
+        match db.upsert_web_icons(&valid, now) {
+            Ok(written) if written > 0 => self.data_revision = self.data_revision.wrapping_add(1),
+            Ok(_) => {}
+            Err(e) => echo_core::log_warn!("保存网站图标失败：{e}"),
         }
     }
 
@@ -531,33 +550,33 @@ impl WebManager {
             self.clients.remove(&conn_id);
             return;
         }
-        if !self.active {
-            let ids: Vec<String> = drafts
-                .iter()
-                .filter_map(|d| d.event_id.as_deref())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-                .collect();
-            if !ids.is_empty() {
-                self.send_json(
-                    conn_id,
-                    json!({"type": "ack", "eventIds": ids, "discarded": true}),
-                );
-            }
-            return;
-        }
-
         let mut discard_ids = Vec::new();
         for draft in drafts {
-            let Some(span) = web::make_span(draft, now, config.web.store_titles) else {
+            let Some(mut span) = web::make_span(draft, now, config.web.store_titles) else {
+                if let Some(id) = draft.event_id.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
+                    discard_ids.push(id.to_string());
+                }
                 continue;
             };
-            if !config.web.is_domain_allowed(&span.domain) {
-                discard_ids.push(span.event_id);
+            // 去重优先。已经排队的片段仍由落盘后的 ACK 确认。
+            if self.pending_ids.contains(&span.event_id) {
                 continue;
             }
-            if self.pending_ids.contains(&span.event_id) {
+            if !self.active {
+                // 扩展收到 sleep 后才会结算当前页。保留暂停之前的部分，
+                // 同时裁掉控制消息在浏览器与后台之间传递的这段时间。
+                let Some(end) = self.paused_at
+                    .map(|paused_at| span.end_ts.min(paused_at))
+                    .filter(|end| *end > span.start_ts)
+                else {
+                    discard_ids.push(span.event_id);
+                    continue;
+                };
+                span.end_ts = end;
+                span.duration = end - span.start_ts;
+            }
+            if !config.web.is_domain_allowed(&span.domain) {
+                discard_ids.push(span.event_id);
                 continue;
             }
             if self.pending.len() >= MAX_PENDING {
@@ -584,7 +603,10 @@ impl WebManager {
         }
         let spans: Vec<WebSpan> = self.pending.iter().map(|p| p.span.clone()).collect();
         match db.insert_web_spans(&spans, now) {
-            Ok(_inserted) => {
+            Ok(inserted) => {
+                if inserted > 0 {
+                    self.data_revision = self.data_revision.wrapping_add(1);
+                }
                 let mut by_conn: HashMap<u64, Vec<String>> = HashMap::new();
                 for pending in self.pending.drain(..) {
                     self.pending_ids.remove(&pending.span.event_id);
@@ -645,7 +667,7 @@ impl Daemon {
             }
         }
         let active = self.web_active();
-        self.web.set_active(active);
+        self.web.set_active(active, crate::win::now_unix());
     }
 
     pub(crate) fn restart_web(&mut self) {
@@ -658,7 +680,7 @@ impl Daemon {
             }
         }
         let active = self.web_active();
-        self.web.set_active(active);
+        self.web.set_active(active, crate::win::now_unix());
     }
 
     pub(crate) fn web_tick(&mut self, now: i64) {
@@ -681,7 +703,7 @@ impl Daemon {
     }
 
     pub(crate) fn shutdown_web(&mut self, now: i64) {
-        self.web.set_active(false);
+        self.web.set_active(false, now);
         self.web.flush_now(&mut self.db, now);
         self.web.stop();
     }
@@ -705,7 +727,7 @@ mod tests {
     fn rejects_have_requested_status() {
         assert_eq!(reject(403, "Forbidden").status(), StatusCode::FORBIDDEN);
         assert_eq!(reject(404, "Not Found").status(), StatusCode::NOT_FOUND);
-        assert_eq!(reject(999, "Bad").status(), StatusCode::BAD_REQUEST);
+        assert_eq!(reject(1000, "Bad").status(), StatusCode::BAD_REQUEST);
     }
 
     #[test]
@@ -731,5 +753,43 @@ mod tests {
             io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
         ));
         assert!(started.elapsed() >= Duration::from_millis(100));
+    }
+
+    #[test]
+    fn settling_a_page_after_sleep_keeps_only_time_before_pause() {
+        let mut manager = WebManager::new();
+        let mut db = Db::open_in_memory().unwrap();
+        let config = Config::default();
+        let (out, replies) = mpsc::channel();
+        manager.set_active(true, 100);
+        manager.handle_inbound(WebInbound::Connected { conn_id: 1, out }, &mut db, &config, 100);
+        manager.set_active(false, 120);
+
+        let before = web::WebEventDraft {
+            event_id: Some("before-pause".into()),
+            url: "https://example.com/".into(),
+            title: String::new(),
+            start_ts: 110,
+            duration: 12,
+            browser: "Chrome".into(),
+            source: "extension".into(),
+        };
+        let after = web::WebEventDraft {
+            event_id: Some("after-pause".into()),
+            start_ts: 120,
+            ..before.clone()
+        };
+        manager.handle_events(1, &[before, after], &mut db, &config, 135);
+        manager.flush_now(&mut db, 135);
+        assert_eq!(manager.status().data_revision, 1);
+        let summary = web::summary(db.conn(), echo_core::model::TimeRange::new(100, 135), &[]).unwrap();
+        assert_eq!(summary.total_secs, 10);
+        assert_eq!(summary.event_count, 1);
+        let texts: Vec<_> = replies.try_iter().filter_map(|out| match out {
+            WebOutbound::Text(text) => Some(text),
+            WebOutbound::Close => None,
+        }).collect();
+        assert!(texts.iter().any(|text| text.contains("after-pause") && text.contains("\"discarded\":true")));
+        assert!(texts.iter().any(|text| text.contains("before-pause") && text.contains("\"discarded\":false")));
     }
 }

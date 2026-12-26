@@ -376,6 +376,7 @@ impl Daemon {
                     now,
                     paused_until: self.paused_until,
                     last_flush: self.last_flush,
+                    web: Some(self.web.status()),
                 }),
                 false,
             ),

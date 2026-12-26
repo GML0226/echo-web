@@ -40,9 +40,13 @@ export struct WebStat {
 export global WebData {
     /// 首次查询前为 true
     in-out property <bool> loading: true;
+    in-out property <bool> load-error;
     in-out property <bool> has-data;
     /// 配置里是否启用了网站统计（关闭后仍可查看已有记录）
     in-out property <bool> enabled;
+    in-out property <string> status-label;
+    in-out property <string> status-detail;
+    in-out property <int> status-tone;
     /// 0 = 日，1 = 周，2 = 月
     in-out property <int> mode: 1;
     /// 「12月8日 – 12月14日」
@@ -64,7 +68,11 @@ export global WebData {
     // 网站 / 页面 / 趋势
     in-out property <[WebSiteRow]> sites;
     in-out property <string> sites-note;
+    in-out property <string> selected-site;
+    in-out property <bool> has-more-sites;
     in-out property <[WebPageRow]> pages;
+    in-out property <string> pages-note;
+    in-out property <bool> has-more-pages;
     in-out property <[WebBar]> series;
     in-out property <string> series-caption;
 
@@ -74,4 +82,8 @@ export global WebData {
     callback prev();
     callback next();
     callback go-today();
+    callback select-site(domain: string);
+    callback more-sites();
+    callback more-pages();
+    callback refresh();
 }

@@ -4,10 +4,12 @@
 import { Theme, Layout } from "../theme.slint";
 import {
     ScrollView, PageHeader, EmptyState, Card, Label, Icons, SegmentedControl,
-    TabularNumber, ProgressBar, VDivider, Tooltip, Callout, ChipTone,
-    Button, ButtonKind, IconButton
+    TabularNumber, ProgressBar, VDivider, Tooltip, Callout, Chip, ChipTone,
+    Button, ButtonKind, IconButton, Icon, KeyboardFocus, FocusRing, Divider
 } from "../components.slint";
 import { WebData, WebSiteRow, WebPageRow, WebBar, WebStat } from "web-data.slint";
+import { Page, Router } from "../router.slint";
+import { SettingsData } from "settings.slint";
 
 export { WebData, WebSiteRow, WebPageRow, WebBar, WebStat }
 
@@ -25,6 +27,63 @@ component StatBlock {
             overflow: elide;
         }
         Label { text: root.stat.sub; style: Theme.caption; color: Theme.text-2; overflow: elide; }
+    }
+}
+
+component WebCaptureCard inherits Card {
+    compact: true;
+
+    HorizontalLayout {
+        spacing: Theme.space-12;
+        cross-axis-alignment: center;
+
+        Rectangle {
+            width: 36px;
+            height: 36px;
+            border-radius: Theme.radius-md;
+            background: Theme.accent-soft;
+            Icon {
+                source: Icons.globe;
+                size: 18px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                color: Theme.accent-strong;
+            }
+        }
+        VerticalLayout {
+            spacing: Theme.space-4;
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                alignment: start;
+                Chip {
+                    text: WebData.status-label;
+                    tone: WebData.status-tone == 1 ? ChipTone.success
+                        : WebData.status-tone == 2 ? ChipTone.warning : ChipTone.neutral;
+                }
+            }
+            Label {
+                text: WebData.status-detail;
+                style: Theme.caption;
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.space-4;
+            Button {
+                text: "刷新";
+                kind: ButtonKind.text;
+                clicked => { WebData.refresh(); }
+            }
+            Button {
+                text: "记录设置";
+                icon: Icons.settings;
+                clicked => {
+                    SettingsData.section = 1;
+                    Router.go(Page.settings);
+                }
+            }
+        }
     }
 }
 
@@ -72,7 +131,7 @@ component WebHeaderControls {
 
 /// 汇总：网站总时长 + 最常停留 + 最活跃时段。
 component SummaryBlock inherits Card {
-    flat: true;
+    compact: Layout.compact;
 
     HorizontalLayout {
         spacing: Layout.compact ? Theme.space-12 : Theme.space-24;
@@ -130,9 +189,23 @@ component WebSiteLine {
     in property <WebSiteRow> site;
     in property <float> grow;
 
-    height: 44px;
+    property <bool> chosen: root.site.domain == WebData.selected-site;
+
+    height: 46px;
+    accessible-role: button;
+    accessible-label: "查看 " + root.site.domain + " 的页面";
+    accessible-action-default => { WebData.select-site(root.site.domain); }
+
+    Rectangle {
+        border-radius: Theme.radius-sm;
+        background: root.chosen ? Theme.accent-soft
+            : hit.has-hover ? Theme.surface-hover : Theme.transparent;
+    }
+
     HorizontalLayout {
-        spacing: Theme.space-12;
+        padding-left: Theme.space-8;
+        padding-right: Theme.space-8;
+        spacing: Theme.space-8;
         cross-axis-alignment: center;
         if root.site.icon.width > 0: Image {
             width: 26px;
@@ -155,38 +228,54 @@ component WebSiteLine {
                 vertical-alignment: center;
             }
         }
-        Label {
-            width: Layout.compact ? 132px : 208px;
-            text: root.site.domain;
-            style: Theme.body-strong;
-            overflow: elide;
+        VerticalLayout {
+            horizontal-stretch: 3;
+            alignment: center;
+            Label {
+                text: root.site.domain;
+                style: Theme.body-strong;
+                overflow: elide;
+            }
+            Label {
+                text: root.site.pages + " 个页面";
+                style: Theme.caption;
+                color: Theme.text-2;
+            }
         }
         ProgressBar {
+            horizontal-stretch: 1;
             value: root.site.share;
             grow: root.grow;
-            thickness: 8px;
+            thickness: 6px;
         }
         Label {
-            width: 92px;
+            width: 78px;
             text: root.site.duration;
             style: Theme.body;
             horizontal-alignment: right;
         }
-        Label {
-            width: 46px;
-            text: root.site.pages + " 页";
-            style: Theme.caption;
-            color: Theme.text-2;
-            horizontal-alignment: right;
+        Icon {
+            source: root.chosen ? Icons.check : Icons.chevron-right;
+            size: 14px;
+            color: root.chosen ? Theme.accent-strong : Theme.text-3;
         }
     }
+
+    hit := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { WebData.select-site(root.site.domain); }
+    }
+    focus := KeyboardFocus {
+        activated => { WebData.select-site(root.site.domain); }
+    }
+    FocusRing { show: focus.show-ring; radius: Theme.radius-sm; }
 }
 
 component WebSitesCard inherits Card {
     in property <float> grow;
 
     title: "网站排行";
-    flat: true;
+    compact: true;
     spacing: Theme.space-4;
     horizontal-stretch: 3;
     preferred-width: 0px;
@@ -202,10 +291,18 @@ component WebSitesCard inherits Card {
         site: s;
         grow: root.grow;
     }
-    if WebData.sites-note != "": Label {
-        text: WebData.sites-note;
-        style: Theme.caption;
-        color: Theme.text-3;
+    if WebData.has-more-sites: HorizontalLayout {
+        Label {
+            text: WebData.sites-note;
+            style: Theme.caption;
+            color: Theme.text-3;
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Button {
+            kind: ButtonKind.text;
+            text: "更多网站";
+            clicked => { WebData.more-sites(); }
+        }
     }
 }
 
@@ -263,7 +360,7 @@ component WebTrendCard inherits Card {
     in property <float> grow;
 
     title: WebData.mode == 0 ? "时段分布" : "每天";
-    flat: true;
+    compact: true;
     spacing: Theme.space-8;
     horizontal-stretch: 2;
     preferred-width: 0px;
@@ -340,12 +437,22 @@ component WebPageLine {
 }
 
 component WebPagesCard inherits Card {
-    title: "页面";
-    flat: true;
+    title: WebData.selected-site == "" ? "页面明细" : "页面明细 · " + WebData.selected-site;
+    action-text: WebData.selected-site == "" ? "" : "显示全部网站";
+    action-clicked => { WebData.select-site(""); }
+    compact: Layout.compact;
     spacing: Theme.space-4;
 
+    if WebData.pages.length > 0: HorizontalLayout {
+        spacing: Theme.space-12;
+        Label { text: "页面"; style: Theme.caption; color: Theme.text-2; horizontal-stretch: 1; }
+        Label { width: 92px; text: "停留时长"; style: Theme.caption; color: Theme.text-2; horizontal-alignment: right; }
+        Label { width: 104px; text: "最近访问"; style: Theme.caption; color: Theme.text-2; horizontal-alignment: right; }
+    }
+    if WebData.pages.length > 0: Divider { }
+
     if WebData.pages.length == 0: Label {
-        text: "这段时间还没有页面明细";
+        text: "这个网站在所选期间没有记录";
         style: Theme.caption;
         color: Theme.text-2;
         min-height: 72px;
@@ -353,6 +460,15 @@ component WebPagesCard inherits Card {
     }
     for p in WebData.pages: WebPageLine {
         page: p;
+    }
+    if WebData.has-more-pages: HorizontalLayout {
+        Label { text: WebData.pages-note; style: Theme.caption; color: Theme.text-3; }
+        Rectangle { horizontal-stretch: 1; }
+        Button {
+            kind: ButtonKind.text;
+            text: "更多页面";
+            clicked => { WebData.more-pages(); }
+        }
     }
 }
 
@@ -362,6 +478,7 @@ export component WebPage {
 
     property <float> grow: 0;
     property <bool> ready: root.active && !WebData.loading && WebData.has-data;
+    property <string> selected: WebData.selected-site;
     animate grow { duration: Theme.move-number; easing: Theme.ease; }
 
     init => {
@@ -370,20 +487,27 @@ export component WebPage {
     changed ready => {
         if (root.ready && root.grow < 1) { root.grow = 1; }
     }
+    changed selected => {
+        if (root.ready && root.selected != "") {
+            scroll.scroll-y = -clamp(details.y - Theme.space-12, 0px,
+                max(0px, scroll.content-height - scroll.visible-height));
+        }
+    }
 
-    ScrollView {
+    scroll := ScrollView {
         PageHeader {
             title: "网站";
-            WebHeaderControls { }
+            if !Layout.compact: WebHeaderControls { }
         }
+        if Layout.compact: WebHeaderControls { }
 
-        if !WebData.loading && !WebData.enabled: Callout {
+        WebCaptureCard { }
+
+        if WebData.load-error: Callout {
             icon: Icons.info;
-            tone: ChipTone.accent;
-            text: WebData.has-data ? "网站统计当前已关闭" : "网站统计还没有启用";
-            detail: WebData.has-data
-                ? "下面保留的是之前记下的记录；在 设置 → 记录 中重新开启后会继续累计。"
-                : "到 设置 → 记录 打开「网站统计」，再在浏览器加载 Echo Web Time 扩展。扩展只把当前标签页的停留时间发到本机 127.0.0.1:19808。";
+            tone: ChipTone.warning;
+            text: "暂时无法读取网站记录";
+            detail: "确认 Echo 后台正在运行，再刷新此页。";
         }
 
         if root.ready: SummaryBlock { }
@@ -399,13 +523,15 @@ export component WebPage {
             WebTrendCard { grow: root.grow; }
         }
 
-        if root.ready: WebPagesCard { }
+        details := VerticalLayout {
+            if root.ready: WebPagesCard { }
+        }
 
-        if !WebData.loading && !WebData.has-data: EmptyState {
-            title: WebData.enabled ? "还没有网页记录" : "网站统计还没开启";
-            message: WebData.enabled
-                ? "在浏览器里加载 Echo Web Time 扩展，正常浏览一会儿，这里就会出现网站排行和页面明细"
-                : "先在 设置 → 记录 里启用网站统计，再加载 Echo Web Time 扩展";
+        if !WebData.loading && !WebData.load-error && !WebData.has-data: EmptyState {
+            title: WebData.is-current ? "还没有网页记录" : "这段时间没有网页记录";
+            message: !WebData.is-current ? "可以切换日期查看其他期间。"
+                : WebData.enabled ? "在浏览器中停留一会儿，结算后的时间会自动显示在这里。"
+                : "开启网站统计并连接浏览器扩展后，这里会显示活动标签页的停留时间。";
             animate: root.active;
         }
 

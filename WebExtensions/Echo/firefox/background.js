@@ -288,7 +288,7 @@ async function sendIconsForOpenTabs() {
     const domain = Protocol.mainDomain(Protocol.displayHost(url));
     if (!domain || seen.has(domain) || sentIcons.has(domain)) continue;
     seen.add(domain);
-    const icon = await readIcon(url, domain);
+    const icon = await readIcon(tab.url, domain);
     if (icon) icons.push(icon);
   }
   sendIcons(icons, socket);

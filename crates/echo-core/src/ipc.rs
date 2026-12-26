@@ -106,6 +106,18 @@ pub struct DaemonStatus {
     /// 暂停到什么时候（unix 秒），`None` 表示正在记录
     pub paused_until: Option<i64>,
     pub last_flush: Option<i64>,
+    /// 旧版后台的 Status 响应没有此字段。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web: Option<WebCaptureStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebCaptureStatus {
+    pub listening: bool,
+    pub active: bool,
+    pub connections: usize,
+    /// 网站记录或图标落盘后递增，供界面按需重新读取。
+    pub data_revision: u64,
 }
 
 /// daemon 内存中尚未落盘的数据。
@@ -369,6 +381,12 @@ mod tests {
                 now: 2,
                 paused_until: None,
                 last_flush: Some(2),
+                web: Some(WebCaptureStatus {
+                    listening: true,
+                    active: true,
+                    connections: 1,
+                    data_revision: 7,
+                }),
             }),
             Response::Error {
                 message: "坏了".into(),

@@ -2,7 +2,7 @@
 //!
 //! 数据口径：网页时长是浏览器应用时长的子集，单独展示，不参与「屏幕使用」总时长；
 //! 同一主域名下的子域名合并统计（例如 `cn.bing.com` 与 `www.bing.com` 都算 `bing.com`）。
-//! 图标由扩展上报并按主域名缓存在 `web_icon` 表，界面只解码一次。
+//! 可见时读取后台连接状态，网站记录或图标变化后才重新查询期间统计。
 
 #[path = "home/png.rs"]
 #[allow(
@@ -12,10 +12,12 @@
 mod png;
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
 use echo_core::daytime::{self, ConfiguredTz, DayStart, TimeZone};
+use echo_core::ipc::{DaemonStatus, Request, Response};
 use echo_core::model::TimeRange;
 use echo_core::web;
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
@@ -24,7 +26,12 @@ use time::Date;
 use super::screen::period::{Mode, Period, weekday_name};
 use crate::app::AppCtx;
 use crate::clock::now_unix;
+use crate::ipc_client::{DEFAULT_TIMEOUT, request};
 use crate::{AppWindow, Page, Router, WebBar, WebData, WebPageRow, WebSiteRow, WebStat};
+
+const SITE_STEP: usize = 12;
+const PAGE_STEP: usize = 10;
+const STATUS_INTERVAL: Duration = Duration::from_secs(5);
 
 struct Bucket {
     range: TimeRange,
@@ -43,10 +50,24 @@ struct WebState {
     period: Cell<Period>,
     last_day: Cell<Date>,
     timer: slint::Timer,
+    status_pending: Cell<bool>,
+    data_revision: Cell<Option<(u32, i64, u64)>>,
+    last_query_at: Cell<i64>,
+    selected_site: RefCell<String>,
+    site_limit: Cell<usize>,
+    page_limit: Cell<usize>,
+    view: RefCell<Option<WebView>>,
     sites: Rc<VecModel<WebSiteRow>>,
     pages: Rc<VecModel<WebPageRow>>,
     series: Rc<VecModel<WebBar>>,
-    icons: RefCell<HashMap<String, Image>>,
+    icons: RefCell<HashMap<String, (Vec<u8>, Image)>>,
+}
+
+struct WebView {
+    summary: web::WebSummary,
+    today: Date,
+    start: DayStart,
+    tz: ConfiguredTz,
 }
 
 thread_local! {
@@ -62,6 +83,13 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         period: Cell::new(Period::containing(Mode::Week, today)),
         last_day: Cell::new(today),
         timer: slint::Timer::default(),
+        status_pending: Cell::new(false),
+        data_revision: Cell::new(None),
+        last_query_at: Cell::new(0),
+        selected_site: RefCell::default(),
+        site_limit: Cell::new(SITE_STEP),
+        page_limit: Cell::new(PAGE_STEP),
+        view: RefCell::default(),
         sites: Rc::new(VecModel::default()),
         pages: Rc::new(VecModel::default()),
         series: Rc::new(VecModel::default()),
@@ -73,6 +101,8 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
     d.set_sites(ModelRc::from(state.sites.clone()));
     d.set_pages(ModelRc::from(state.pages.clone()));
     d.set_series(ModelRc::from(state.series.clone()));
+    state.sync_header();
+    state.apply_status(None, true);
 
     {
         let weak = Rc::downgrade(&state);
@@ -115,32 +145,69 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
 
     {
         let weak = Rc::downgrade(&state);
-        ctx.on_page_shown(move |page| {
-            if page == Page::Web
-                && let Some(state) = weak.upgrade()
-            {
-                state.follow_today();
-                state.refresh();
+        d.on_select_site(move |domain| {
+            if let Some(s) = weak.upgrade() {
+                let next = if s.selected_site.borrow().as_str() == domain.as_str() {
+                    String::new()
+                } else {
+                    domain.to_string()
+                };
+                s.selected_site.replace(next);
+                s.page_limit.set(PAGE_STEP);
+                s.render_rows();
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(&state);
+        d.on_more_sites(move || {
+            if let Some(s) = weak.upgrade() {
+                s.site_limit.set(s.site_limit.get() + SITE_STEP);
+                s.render_rows();
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(&state);
+        d.on_more_pages(move || {
+            if let Some(s) = weak.upgrade() {
+                s.page_limit.set(s.page_limit.get() + PAGE_STEP);
+                s.render_rows();
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(&state);
+        d.on_refresh(move || {
+            if let Some(s) = weak.upgrade() {
+                s.follow_today();
+                s.refresh();
+                s.request_status();
             }
         });
     }
 
-    let weak = Rc::downgrade(&state);
-    state.timer.start(
-        slint::TimerMode::Repeated,
-        std::time::Duration::from_secs(15),
-        move || {
-            if let Some(state) = weak.upgrade()
-                && let Some(ui) = state.ui.upgrade()
-                && ui.global::<Router>().get_current() == Page::Web
-                && super::home::window_visible()
-                && state.period.get().contains(state.today())
-            {
-                state.follow_today();
-                state.refresh();
+    {
+        let weak = Rc::downgrade(&state);
+        ctx.on_page_shown(move |page| {
+            let Some(state) = weak.upgrade() else { return };
+            if page != Page::Web {
+                state.timer.stop();
+                return;
             }
-        },
-    );
+            state.follow_today();
+            state.refresh();
+            state.request_status();
+            let weak = Rc::downgrade(&state);
+            state.timer.start(slint::TimerMode::Repeated, STATUS_INTERVAL, move || {
+                if super::home::window_visible()
+                    && let Some(state) = weak.upgrade()
+                {
+                    state.request_status();
+                }
+            });
+        });
+    }
 }
 
 fn today(ctx: &AppCtx) -> Date {
@@ -154,7 +221,7 @@ fn today(ctx: &AppCtx) -> Date {
 
 impl WebState {
     fn today(&self) -> Date {
-        self.last_day.get().max(today(&self.ctx))
+        today(&self.ctx)
     }
 
     /// 切换日 / 周 / 月时的锚点：当前期间包含今天就用今天，否则用期间第一天。
@@ -174,6 +241,75 @@ impl WebState {
         self.sync_header();
     }
 
+    fn request_status(&self) {
+        if self.status_pending.replace(true) {
+            return;
+        }
+        self.ctx.pipe.enqueue(|pipe| {
+            let status = match request(pipe, &Request::Status, DEFAULT_TIMEOUT) {
+                Ok(Response::Status(status)) => Some(status),
+                _ => None,
+            };
+            let _ = slint::invoke_from_event_loop(move || {
+                STATE.with(|slot| {
+                    if let Some(s) = slot.borrow().as_ref() {
+                        s.status_pending.set(false);
+                        s.receive_status(status);
+                    }
+                });
+            });
+        });
+    }
+
+    fn receive_status(&self, status: Option<DaemonStatus>) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        if ui.global::<Router>().get_current() != Page::Web || !super::home::window_visible() {
+            return;
+        }
+        self.apply_status(status.as_ref(), false);
+        let old_period = self.period.get();
+        let old_day = self.last_day.get();
+        self.follow_today();
+
+        let revision = status.as_ref().and_then(|s| {
+            s.web.as_ref().map(|web| (s.pid, s.started_at, web.data_revision))
+        });
+        let data_changed = revision.is_some() && revision != self.data_revision.get();
+        let legacy_due = status.is_some() && revision.is_none()
+            && now_unix().abs_diff(self.last_query_at.get()) >= 15;
+        if data_changed || legacy_due || old_period != self.period.get() || old_day != self.last_day.get() {
+            if self.refresh() {
+                self.data_revision.set(revision);
+            }
+        }
+    }
+
+    fn apply_status(&self, status: Option<&DaemonStatus>, checking: bool) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let d = ui.global::<WebData>();
+        let cfg = self.ctx.config();
+        let port = cfg.web.listen_port();
+        let (label, detail, tone) = if !cfg.web.enabled {
+            ("网站统计已关闭", "在记录设置中开启后，Echo 会接收浏览器扩展的网页停留时间。".into(), 0)
+        } else if let Some(s) = status {
+            match &s.web {
+                None => ("后台已运行", "可在浏览器的 Echo Web Time 扩展中查看连接。".into(), 0),
+                Some(web) if !web.listening => ("网站服务未启动", format!("本机端口 {port} 没有启动网站统计服务，请检查记录设置。"), 2),
+                Some(web) if web.connections == 0 => ("等待浏览器连接", format!("在浏览器加载 Echo Web Time，连接 127.0.0.1:{port}。"), 2),
+                Some(web) if !web.active => ("记录已暂停", format!("{} 个浏览器连接仍在线，Echo 恢复记录后会继续计时。", web.connections), 2),
+                Some(web) => ("浏览器已连接", format!("{} 个连接 · 切换页面时结算，持续停留约每分钟更新。", web.connections), 1),
+            }
+        } else if checking {
+            ("正在检查连接", format!("Echo Web Time 本机端口 {port}。"), 0)
+        } else {
+            ("Echo 后台未运行", "从主页启动后台后，浏览器扩展会自动重连。".into(), 2)
+        };
+        d.set_enabled(cfg.web.enabled);
+        d.set_status_label(label.into());
+        d.set_status_detail(detail.into());
+        d.set_status_tone(tone);
+    }
+
     fn navigate(&self, period: Period) {
         let t = today(&self.ctx);
         let period = if period.first > t {
@@ -181,7 +317,12 @@ impl WebState {
         } else {
             period
         };
+        if period == self.period.get() {
+            return;
+        }
         self.period.set(period);
+        self.site_limit.set(SITE_STEP);
+        self.page_limit.set(PAGE_STEP);
         self.sync_header();
         self.refresh();
     }
@@ -198,12 +339,13 @@ impl WebState {
         d.set_can_next(p.next().first <= t);
     }
 
-    fn refresh(&self) {
-        let Some(ui) = self.ui.upgrade() else { return };
+    fn refresh(&self) -> bool {
+        let Some(ui) = self.ui.upgrade() else { return false };
         let cfg = self.ctx.config().clone();
         let start = cfg.day_start();
         let tz = cfg.record.time_zone();
         let now = now_unix();
+        self.last_query_at.set(now);
         let today = daytime::logical_day(now, start, &tz);
         let period = self.period.get();
         let mode = period.mode;
@@ -219,27 +361,10 @@ impl WebState {
             .with_db(|db| web::summary(db.conn(), range, &summary_buckets))
             .and_then(|result| result.ok());
 
-        // 图标：按主域名缓存，只解码新出现的域名。
-        if let Some(rows) = self
-            .ctx
-            .with_db(|db| db.web_icons())
-            .and_then(|result| result.ok())
-        {
-            let mut cache = self.icons.borrow_mut();
-            for (domain, bytes) in rows {
-                if cache.contains_key(&domain) {
-                    continue;
-                }
-                if let Some((w, h, rgba)) = png::decode_rgba(&bytes) {
-                    let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&rgba, w, h);
-                    cache.insert(domain, Image::from_rgba8(buf));
-                }
-            }
-        }
-
         let d = ui.global::<WebData>();
         d.set_loading(false);
         d.set_enabled(cfg.web.enabled);
+        d.set_load_error(summary.is_none());
         let current = period.contains(today);
         d.set_total_caption(
             match (mode, current) {
@@ -260,12 +385,20 @@ impl WebState {
             .into(),
         );
 
+        let loaded = summary.is_some();
         match summary {
             Some(s) if s.total_secs > 0 => {
-                self.apply_summary(&d, &s, mode, &buckets, today, start, &tz)
+                self.apply_summary(&d, &s, mode, &buckets);
+                self.view.replace(Some(WebView { summary: s, today, start, tz }));
+                self.render_rows();
             }
-            _ => self.apply_empty(&d),
+            _ => {
+                self.view.replace(None);
+                self.icons.borrow_mut().clear();
+                self.apply_empty(&d);
+            }
         }
+        loaded
     }
 
     fn apply_summary(
@@ -274,9 +407,6 @@ impl WebState {
         s: &web::WebSummary,
         mode: Mode,
         buckets: &[Bucket],
-        today: Date,
-        start: DayStart,
-        tz: &ConfiguredTz,
     ) {
         let total = s.total_secs.max(0);
         d.set_has_data(true);
@@ -284,63 +414,8 @@ impl WebState {
         d.set_total_minutes(((total % 3600) / 60) as i32);
         d.set_subminute(total > 0 && total < 60);
         d.set_total_detail(
-            format!("来自 {} 个网站 · {} 条记录片段", s.site_count, s.event_count).into(),
+            format!("{} 个网站 · {} 个页面", s.site_count, s.pages.len()).into(),
         );
-
-        let icons = self.icons.borrow();
-        let site_rows: Vec<WebSiteRow> = s
-            .sites
-            .iter()
-            .take(12)
-            .enumerate()
-            .map(|(index, site)| WebSiteRow {
-                domain: site.domain.clone().into(),
-                duration: format_duration(site.secs).into(),
-                share: if total > 0 {
-                    site.secs as f32 / total as f32
-                } else {
-                    0.0
-                },
-                pages: site.pages as i32,
-                icon: icons.get(&site.domain).cloned().unwrap_or_default(),
-                initial: initial_of(&site.domain).into(),
-                color_index: (index % 8) as i32,
-            })
-            .collect();
-        super::sync_model(&self.sites, site_rows);
-        d.set_sites_note(
-            if s.sites.len() > 12 {
-                format!("显示前 12 个，共 {} 个网站", s.site_count)
-            } else {
-                String::new()
-            }
-            .into(),
-        );
-
-        let page_rows: Vec<WebPageRow> = s
-            .pages
-            .iter()
-            .take(10)
-            .enumerate()
-            .map(|(index, page)| {
-                let site = web::registrable_domain(&page.domain);
-                WebPageRow {
-                    title: page.title.clone().into(),
-                    url_line: page
-                        .url
-                        .trim_start_matches("https://")
-                        .trim_start_matches("http://")
-                        .to_string()
-                        .into(),
-                    duration: format_duration(page.secs).into(),
-                    last_seen: format_last_seen(page.last_seen, today, start, tz).into(),
-                    icon: icons.get(&site).cloned().unwrap_or_default(),
-                    initial: initial_of(&site).into(),
-                    color_index: (index % 8) as i32,
-                }
-            })
-            .collect();
-        super::sync_model(&self.pages, page_rows);
 
         let max_secs = s.series.iter().map(|b| b.secs).max().unwrap_or(0);
         let bars: Vec<WebBar> = buckets
@@ -404,6 +479,82 @@ impl WebState {
         d.set_stat_b(stat_b);
     }
 
+    fn render_rows(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let d = ui.global::<WebData>();
+        let view = self.view.borrow();
+        let Some(view) = view.as_ref() else { return };
+        let selected = self.selected_site.borrow();
+        let s = &view.summary;
+        let sites = s.sites.iter().take(self.site_limit.get());
+        let mut pages = Vec::new();
+        let mut page_count = 0;
+        for page in &s.pages {
+            let domain = web::registrable_domain(&page.domain);
+            if selected.is_empty() || *selected == domain {
+                if pages.len() < self.page_limit.get() {
+                    pages.push((page, domain));
+                }
+                page_count += 1;
+            }
+        }
+        self.load_icons(sites.clone().map(|site| &site.domain).chain(pages.iter().map(|(_, domain)| domain)));
+        let icons = self.icons.borrow();
+        let icon = |domain: &str| icons.get(domain).map(|(_, image)| image.clone()).unwrap_or_default();
+
+        let site_rows = sites.enumerate().map(|(index, site)| WebSiteRow {
+            domain: site.domain.clone().into(),
+            duration: format_duration(site.secs).into(),
+            share: site.secs as f32 / s.total_secs as f32,
+            pages: site.pages as i32,
+            icon: icon(&site.domain),
+            initial: initial_of(&site.domain).into(),
+            color_index: (index % 8) as i32,
+        }).collect();
+        let page_rows = pages.iter().enumerate().map(|(index, (page, domain))| WebPageRow {
+            title: page.title.clone().into(),
+            url_line: page.url.trim_start_matches("https://").trim_start_matches("http://").into(),
+            duration: format_duration(page.secs).into(),
+            last_seen: format_last_seen(page.last_seen, view.today, view.start, &view.tz).into(),
+            icon: icon(domain),
+            initial: initial_of(domain).into(),
+            color_index: (index % 8) as i32,
+        }).collect();
+
+        let shown_sites = self.site_limit.get().min(s.site_count);
+        d.set_selected_site(selected.as_str().into());
+        d.set_has_more_sites(shown_sites < s.site_count);
+        d.set_has_more_pages(pages.len() < page_count);
+        d.set_sites_note(format!("显示 {shown_sites} / {} 个网站", s.site_count).into());
+        d.set_pages_note(format!("显示 {} / {page_count} 个页面", pages.len()).into());
+        super::sync_model(&self.sites, site_rows);
+        super::sync_model(&self.pages, page_rows);
+    }
+
+    fn load_icons<'a>(&self, domains: impl Iterator<Item = &'a String>) {
+        let domains: HashSet<&str> = domains.map(String::as_str).collect();
+        let mut cache = self.icons.borrow_mut();
+        cache.retain(|domain, _| domains.contains(domain.as_str()));
+        let _ = self.ctx.with_db(|db| {
+            for domain in domains {
+                match db.web_icon(domain) {
+                    Ok(Some(bytes)) => {
+                        if cache.get(domain).is_some_and(|(cached, _)| cached == &bytes) {
+                            continue;
+                        }
+                        let image = png::decode_rgba(&bytes).map_or_else(Image::default, |(w, h, rgba)| {
+                            let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&rgba, w, h);
+                            Image::from_rgba8(buf)
+                        });
+                        cache.insert(domain.to_string(), (bytes, image));
+                    }
+                    Ok(None) => { cache.remove(domain); }
+                    Err(e) => echo_core::log_warn!("读取网站图标失败：{e}"),
+                }
+            }
+        });
+    }
+
     fn apply_empty(&self, d: &WebData) {
         d.set_has_data(false);
         d.set_total_hours(0);
@@ -414,6 +565,9 @@ impl WebState {
         super::sync_model(&self.pages, Vec::new());
         super::sync_model(&self.series, Vec::new());
         d.set_sites_note("".into());
+        d.set_pages_note("".into());
+        d.set_has_more_sites(false);
+        d.set_has_more_pages(false);
         d.set_stat_a(WebStat {
             label: "最常停留".into(),
             value: "—".into(),
@@ -437,11 +591,8 @@ fn build_buckets(
     let mut buckets = Vec::new();
     match mode {
         Mode::Day => {
-            for i in 0..24i64 {
-                let s = range.start + i * 3600;
-                if s >= range.end {
-                    break;
-                }
+            let mut s = range.start;
+            while s < range.end {
                 let e = (s + 3600).min(range.end);
                 let label = clock_label(s, tz);
                 buckets.push(Bucket {
@@ -449,8 +600,9 @@ fn build_buckets(
                     label: label.clone(),
                     axis: label,
                     detail: String::new(),
-                    show_axis: i % 4 == 0 || s + 3600 >= range.end,
+                    show_axis: buckets.len().is_multiple_of(4) || e == range.end,
                 });
+                s = e;
             }
         }
         Mode::Week | Mode::Month => {

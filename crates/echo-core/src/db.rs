@@ -507,7 +507,8 @@ impl Db {
         {
             let mut stmt = tx.prepare_cached(
                 "INSERT INTO web_icon(domain, png, updated_at) VALUES (?1, ?2, ?3)
-                 ON CONFLICT(domain) DO UPDATE SET png = excluded.png, updated_at = excluded.updated_at",
+                 ON CONFLICT(domain) DO UPDATE SET png = excluded.png, updated_at = excluded.updated_at
+                 WHERE web_icon.png != excluded.png",
             )?;
             for (domain, png) in icons {
                 written += stmt.execute(params![domain, png, updated_at])?;
@@ -517,13 +518,12 @@ impl Db {
         Ok(written)
     }
 
-    /// 读出全部网站图标（主域名 → PNG）。
-    pub fn web_icons(&self) -> Result<Vec<(String, Vec<u8>)>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT domain, png FROM web_icon ORDER BY domain")?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    /// 读取当前展示的网站图标（主域名 → PNG）。
+    pub fn web_icon(&self, domain: &str) -> Result<Option<Vec<u8>>> {
+        self.conn
+            .prepare_cached("SELECT png FROM web_icon WHERE domain = ?1")?
+            .query_row([domain], |row| row.get(0))
+            .optional()
     }
 
     // ------------------------------------------------------------ 仪式
